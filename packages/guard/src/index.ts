@@ -1,0 +1,11 @@
+export * from './contracts.js';
+export { parseShellCommand, type ParsedShell, type PipelineSegment, type SimpleCommand } from './shell-parser.js';
+export { evaluateGuardEvent, validateGuardEvent, type EvaluateOptions } from './engine.js';
+export { discoverAdapterById, discoverPlugins } from './plugin-loader.js';
+export { runGuardCli } from './cli.js';
+export { checkG1Destructive } from './rules/g1-destructive.js';
+export { checkG2ProtectedPaths, extractTargetPaths } from './rules/g2-protected-paths.js';
+export { checkG3Secrets } from './rules/g3-secrets.js';
+export { checkG5StopGate } from './rules/g5-stop-gate.js';
+export { checkG6BudgetBreaker } from './rules/g6-budget-breaker.js';
+export { checkTestIntegrityBaseline } from './rules/test-integrity-baseline.js';

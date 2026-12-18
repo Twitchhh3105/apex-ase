@@ -1,0 +1,35 @@
+version: "1"
+name: "apex-ase"
+description: "Adaptive, Proof-Anchored, Evolvable Agentic Software Engineering"
+skills:
+  - name: "apex"
+    layer: "L0"
+    standalone: false
+  - name: "apex-doctor"
+    layer: "all"
+    standalone: true
+  - name: "apex-vet"
+    layer: "L1"
+    standalone: true
+rules:
+  - id: "apex-core"
+    file: "AGENTS.md"
+    maxLines: 100
+    maxBytes: 4096
+profiles:
+  minimal:
+    description: "Core invariants, L0, T0/T1 baseline, local git hooks"
+    modules: []
+    ciGates: false
+  standard:
+    description: "Adds T2 workflows, specs, independent audit, and CI gates"
+    modules: ["clarify", "pbt"]
+    ciGates: true
+  full:
+    description: "Adds T3 strictness, parallel claims, evolving memory, and trim"
+    modules: ["clarify", "pbt", "survey", "mutation", "parallel", "memory"]
+    ciGates: true
+guard:
+  rules: ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"]
+  m0ActiveRules: ["G1", "G2", "G3", "G5", "G6"]
+  tierALatencyTargetMsP95: 150

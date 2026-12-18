@@ -1,0 +1,28 @@
+{
+  "name": "apex-ase-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Adaptive, Proof-Anchored, Evolvable Agentic Software Engineering (APEX-ASE)",
+  "license": "MIT",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "apex": "./packages/cli/dist/bin.js",
+    "apex-ase": "./packages/cli/dist/bin.js"
+  },
+  "scripts": {
+    "build": "node scripts/build-workspace.mjs",
+    "typecheck": "node scripts/build-workspace.mjs --noEmit",
+    "test": "node node_modules/vitest/vitest.mjs run",
+    "naming-check": "node packages/dev-tools/dist/bin.js naming-check",
+    "doctor": "node packages/cli/dist/bin.js doctor --probe"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8",
+    "yaml": "^2.6.1"
+  }
+}
