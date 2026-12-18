@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type {
   ApexManifest,
   FileChange,
@@ -23,6 +24,24 @@ export type AgyRunner = (
   args: string[],
   opts: { cwd: string; timeoutMs?: number },
 ) => Promise<HeadlessRun>;
+
+function buildProbeEnv(): NodeJS.ProcessEnv {
+  const extraBins: string[] = [];
+  let cur = dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 6; i++) {
+    const binDir = join(cur, 'node_modules', '.bin');
+    const guardBin = join(binDir, process.platform === 'win32' ? 'apex-guard.cmd' : 'apex-guard');
+    if (existsSync(guardBin)) extraBins.push(binDir);
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  const sep = process.platform === 'win32' ? ';' : ':';
+  return {
+    ...process.env,
+    PATH: extraBins.length > 0 ? `${extraBins.join(sep)}${sep}${process.env.PATH ?? ''}` : process.env.PATH,
+  };
+}
 
 function defaultBinaryCheck(bin: string): boolean {
   try {
@@ -148,31 +167,36 @@ export function createAntigravityAdapter(deps: {
         });
       }
 
-      const hookCmd = (ev: string) => `${manifest.guardBinCommand} --adapter antigravity --event ${ev}`;
-      const hooksDoc = {
+      const resolveCmdForDepth = (relPrefix: string) =>
+        manifest.guardBinCommand.startsWith('node .apex/')
+          ? `node ${relPrefix}${manifest.guardBinCommand.slice('node '.length)}`
+          : manifest.guardBinCommand;
+
+      const makeHooksDoc = (relPrefix: string) => ({
         'apex-guard': {
           PreToolUse: [
             {
               matcher: '*',
-              hooks: [{ type: 'command', command: hookCmd('pre_tool'), timeout: 10 }],
+              hooks: [{ type: 'command', command: `${resolveCmdForDepth(relPrefix)} --adapter antigravity --event pre_tool`, timeout: 10 }],
             },
           ],
           PostToolUse: [
             {
               matcher: '*',
-              hooks: [{ type: 'command', command: hookCmd('post_edit'), timeout: 10 }],
+              hooks: [{ type: 'command', command: `${resolveCmdForDepth(relPrefix)} --adapter antigravity --event post_edit`, timeout: 10 }],
             },
           ],
-          SessionStart: [{ type: 'command', command: hookCmd('session_start'), timeout: 10 }],
-          Stop: [{ type: 'command', command: hookCmd('stop'), timeout: 10 }],
+          SessionStart: [{ type: 'command', command: `${resolveCmdForDepth(relPrefix)} --adapter antigravity --event session_start`, timeout: 10 }],
+          Stop: [{ type: 'command', command: `${resolveCmdForDepth(relPrefix)} --adapter antigravity --event stop`, timeout: 10 }],
         },
-      };
-      const hooksJson = JSON.stringify(hooksDoc, null, 2) + '\n';
+      });
+      const workspaceHooksJson = JSON.stringify(makeHooksDoc('../'), null, 2) + '\n';
+      const pluginHooksJson = JSON.stringify(makeHooksDoc('../../../'), null, 2) + '\n';
 
       changes.push({
         path: '.agents/hooks.json',
         action: 'upsert',
-        content: hooksJson,
+        content: workspaceHooksJson,
       });
 
       // Native Antigravity plugin bundle (hooks.json placed directly at plugin root)
@@ -199,7 +223,7 @@ export function createAntigravityAdapter(deps: {
       changes.push({
         path: '.agents/plugins/apex-ase/hooks.json',
         action: 'upsert',
-        content: hooksJson,
+        content: pluginHooksJson,
       });
       changes.push({
         path: '.agents/plugins/apex-ase/rules/AGENTS.md',
@@ -330,9 +354,11 @@ export function createAntigravityAdapter(deps: {
           },
         });
         const start = performance.now();
+        // Per Antigravity hooks.md, hooks execute with cwd set to the directory containing hooks.json.
         const res = spawnSync(hookCmd, {
-          cwd: repoRoot,
+          cwd: dirname(hooksPath),
           shell: true,
+          env: buildProbeEnv(),
           input: canaryPayload,
           encoding: 'utf8',
           timeout: 10_000,

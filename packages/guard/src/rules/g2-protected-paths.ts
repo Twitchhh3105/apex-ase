@@ -40,6 +40,7 @@ const PROTECTED_PATH_SPECS: Array<{ rel: string; label: string }> = [
   { rel: '\\.codex(?:\\/|$)', label: '.codex/' },
   { rel: '\\.cursor\\/hooks(?:\\/|$)', label: '.cursor/hooks/' },
   { rel: '\\.apex\\/githooks(?:\\/|$)', label: '.apex/githooks/' },
+  { rel: '\\.apex\\/bin(?:\\/|$)', label: '.apex/bin/' },
   { rel: '\\.git\\/hooks(?:\\/|$)', label: '.git/hooks/' },
   { rel: 'skills-lock\\.json$', label: 'skills-lock.json' },
   { rel: '\\.apex\\/config\\.yaml$', label: '.apex/config.yaml' },

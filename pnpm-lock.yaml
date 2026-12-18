@@ -185,6 +185,9 @@ importers:
 
   .:
     devDependencies:
+      '@apex-ase/guard':
+        specifier: workspace:*
+        version: link:packages/guard
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.8

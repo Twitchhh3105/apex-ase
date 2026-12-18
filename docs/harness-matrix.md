@@ -12,7 +12,7 @@
 | Skills discovery path | `.claude/skills/<name>/SKILL.md` only (does **not** read `.agents/skills/`) | `.agents/skills/<name>/SKILL.md` |
 | Plugin packaging | `.claude-plugin/plugin.json` + `hooks/hooks.json` | `.agents/plugins/apex-ase/plugin.json` + root `hooks.json` (not `hooks/hooks.json`) + `rules/AGENTS.md` + `skills/` |
 | Hook configuration | `.claude/settings.json` (`PreToolUse`, `PostToolUse`, `Stop`, `SubagentStop`, `SessionStart`, `PreCompact`) | `.agents/hooks.json` or `<plugin>/hooks.json` (`PreToolUse`, `PostToolUse`, `SessionStart`, `Stop`) |
-| Hook blocking contract | **Exit code `2`** + `stderr` hard-blocks (`exit 1` fails open as non-blocking error). `exit 0` JSON `hookSpecificOutput.permissionDecision` supports `allow`/`deny`/`ask`. | **Exit code `0` required** + strict camelCase protojson (`{"decision":"deny","reason":"..."}` for `PreToolUse`; `{"decision":"continue","reason":"..."}` for `Stop`). Non-zero exit or malformed JSON **fails open** for user/workspace hooks. |
+| Hook blocking contract | **Exit code `2`** + `stderr` hard-blocks (`exit 1` fails open as non-blocking error). `exit 0` JSON `hookSpecificOutput.permissionDecision` supports `allow`/`deny`/`ask`. | **Exit code `0` required** + strict double-quoted camelCase `protojson` (`{"decision":"deny","reason":"..."}` for `PreToolUse`; `{"decision":"continue","reason":"..."}` for `Stop`). Non-zero exit, timeout, or malformed/unquoted JSON **fails open** for user/workspace hooks (verified against `antigravity.google` & `agy-customizations/docs/hooks.md`). |
 | Headless execution | `claude -p "<prompt>"` | `agy -p "<prompt>"` |
 | Sandbox | Built-in OS/tool sandbox + permission rules | App/CLI permission policies & terminal sandbox (`doctor` recommends container if OS sandbox absent) |
 
@@ -31,6 +31,7 @@ Measured via `node packages/cli/dist/bin.js doctor --probe` against `C:\Users\Ed
 - **Tier B (`core.hooksPath=.apex/githooks`):** `ACTIVE` (`pre-commit`, `commit-msg`, `pre-push`).
 - **Tier C (`.github/workflows/apex-guard.yml`):** `CONFIGURED`.
 - **Baseline Token Overhead (limit `< 2000`):** `claude-code` `~505` tokens, `antigravity` `~803` tokens.
+- **Portability & `agy` CLI check (re-verified 2026-12-18):** `agy` CLI remains absent from `PATH` on this workstation (`Get-Command agy` returned nothing). Generated hook configs now use repo-relative `.apex/bin/apex-guard.mjs` (resolving local monorepo/node_modules guard, `apex-guard` on PATH, or `npx --no-install apex-guard`) with zero machine-local absolute paths; once `agy` is installed on `PATH`, `apex doctor --probe` will verify live `antigravity:cli` firing.
 
 ## 3. Sources
 

@@ -81,12 +81,8 @@ export function resolveKitRoot(explicit?: string): string {
   return process.cwd();
 }
 
-function resolveGuardCommand(kitRoot: string): string {
-  const localGuardBin = join(kitRoot, 'packages', 'guard', 'dist', 'bin.js');
-  if (existsSync(localGuardBin)) {
-    return `node "${localGuardBin.replace(/\\/g, '/')}"`;
-  }
-  return 'npx --no-install apex-guard';
+function resolveGuardCommand(): string {
+  return 'node .apex/bin/apex-guard.mjs';
 }
 
 function loadSkillsFromKit(kitRoot: string, profile: ApexProfileName): SkillSummary[] {
@@ -244,7 +240,7 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
 
   const skills = loadSkillsFromKit(kitRoot, profile);
   const agentsRuleTemplate = readTemplate(kitRoot, 'AGENTS.md');
-  const guardBinCommand = resolveGuardCommand(kitRoot);
+  const guardBinCommand = resolveGuardCommand();
 
   const manifestYaml = parseYaml(readFileSync(join(kitRoot, 'apex.manifest.yaml'), 'utf8')) as {
     version?: string;
@@ -338,6 +334,14 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
     path: '.apex/stack.lock',
     action: 'upsert',
     content: stringifyYaml(stackLockPayload),
+  });
+
+  // Portable repo-relative guard shim
+  plannedChanges.push({
+    path: '.apex/bin/apex-guard.mjs',
+    action: 'upsert',
+    content: readTemplate(kitRoot, '.apex/bin/apex-guard.mjs'),
+    executable: true,
   });
 
   // Tier B git hooks

@@ -37,7 +37,7 @@ const sampleManifest: ApexManifest = {
     },
   ],
   rules: [{ id: 'apex-core', content: 'Run `apex verify --fast` before handoff.' }],
-  guardBinCommand: `node "${resolve('packages/guard/dist/bin.js').replace(/\\/g, '/')}"`,
+  guardBinCommand: 'apex-guard',
 };
 
 const adapters: Array<{

@@ -74,9 +74,11 @@ describe('M0 E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot
       expect(agentsText.split(/\r?\n/).length).toBeLessThanOrEqual(100);
       expect(Buffer.byteLength(agentsText, 'utf8')).toBeLessThan(4096);
 
-      // Verify token overhead < 2000 for both harnesses
+      // Verify token overhead < 2000 for both harnesses and canary probes blocked
       expect(first.doctor?.tokenOverhead['claude-code']?.withinBudget).toBe(true);
       expect(first.doctor?.tokenOverhead['antigravity']?.withinBudget).toBe(true);
+      expect(first.doctor?.probes.length).toBeGreaterThan(0);
+      expect(first.doctor?.probes.every((p) => p.canaryBlocked)).toBe(true);
 
       // Idempotency: 2nd init produces 0 changed files
       const second = await installApex({
@@ -109,6 +111,54 @@ describe('M0 E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot
       expect(restored).toBe('.custom-hooks');
     });
   }
+
+  it('generates identical portable configs across two different directories without machine absolute paths', async () => {
+    const dirA = copyFixtureToTempGit('examples/demo-ts');
+    const dirB = copyFixtureToTempGit('examples/demo-ts');
+
+    await installApex({
+      repoRoot: dirA,
+      profile: 'minimal',
+      harnesses: ['claude-code', 'antigravity'],
+      kitRoot,
+      yes: true,
+      runProbe: false,
+    });
+    await installApex({
+      repoRoot: dirB,
+      profile: 'minimal',
+      harnesses: ['claude-code', 'antigravity'],
+      kitRoot,
+      yes: true,
+      runProbe: false,
+    });
+
+    const filesToCompare = [
+      'AGENTS.md',
+      'CLAUDE.md',
+      '.claude/settings.json',
+      '.agents/hooks.json',
+      '.agents/plugins/apex-ase/hooks.json',
+      '.agents/plugins/apex-ase/plugin.json',
+      '.apex/config.yaml',
+      '.apex/stack.lock',
+      '.apex/risk-zones.yaml',
+      '.apex/githooks/pre-commit',
+      '.apex/githooks/commit-msg',
+      '.apex/githooks/pre-push',
+      '.github/workflows/apex-guard.yml',
+      'skills-lock.json',
+    ];
+
+    for (const rel of filesToCompare) {
+      const contentA = readFileSync(join(dirA, rel), 'utf8');
+      const contentB = readFileSync(join(dirB, rel), 'utf8');
+      expect(contentA).toBe(contentB);
+      expect(contentA).not.toContain(dirA);
+      expect(contentA).not.toContain(dirB);
+      expect(contentA).not.toMatch(/[A-Za-z]:[/\\]|\/Users\/|\/home\//);
+    }
+  });
 
   it('reports missing tooling warnings in doctor for unknown/generic stack', async () => {
     const repo = copyFixtureToTempGit(undefined);

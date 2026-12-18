@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type {
   ApexManifest,
@@ -25,6 +26,24 @@ export type ExecRunner = (
   args: string[],
   opts: { cwd: string; input?: string; timeoutMs?: number },
 ) => Promise<{ exitCode: number; stdout: string; stderr: string; durationMs: number }>;
+
+function buildProbeEnv(): NodeJS.ProcessEnv {
+  const extraBins: string[] = [];
+  let cur = dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 6; i++) {
+    const binDir = join(cur, 'node_modules', '.bin');
+    const guardBin = join(binDir, process.platform === 'win32' ? 'apex-guard.cmd' : 'apex-guard');
+    if (existsSync(guardBin)) extraBins.push(binDir);
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  const sep = process.platform === 'win32' ? ';' : ':';
+  return {
+    ...process.env,
+    PATH: extraBins.length > 0 ? `${extraBins.join(sep)}${sep}${process.env.PATH ?? ''}` : process.env.PATH,
+  };
+}
 
 function defaultBinaryCheck(bin: string): boolean {
   try {
@@ -284,6 +303,7 @@ export function createClaudeCodeAdapter(deps: {
           const res = spawnSync(hookCmd, {
             cwd: repoRoot,
             shell: true,
+            env: buildProbeEnv(),
             input: canaryPayload,
             encoding: 'utf8',
             timeout: 10_000,

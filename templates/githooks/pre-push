@@ -3,4 +3,10 @@ set -eu
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 
-__APEX_GUARD_CMD__ --staged --hook pre-push --cwd "$REPO_ROOT"
+if command -v apex-guard >/dev/null 2>&1; then
+  apex-guard --staged --hook pre-push --cwd "$REPO_ROOT"
+elif [ -f "$REPO_ROOT/packages/guard/dist/bin.js" ]; then
+  node "$REPO_ROOT/packages/guard/dist/bin.js" --staged --hook pre-push --cwd "$REPO_ROOT"
+else
+  npx --no-install apex-guard --staged --hook pre-push --cwd "$REPO_ROOT"
+fi
