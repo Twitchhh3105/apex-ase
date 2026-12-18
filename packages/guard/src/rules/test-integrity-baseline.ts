@@ -10,12 +10,12 @@ const DEFAULT_ASSERT_PATTERNS: RegExp[] = [
 ];
 
 const DEFAULT_SKIP_PATTERNS: RegExp[] = [
-  /\b(?:it|test|describe)\.skip\s*\(/,
-  /\b(?:it|test|describe)\.only\s*\(/,
-  /\bx(?:it|test|describe)\s*\(/,
-  /@pytest\.mark\.skip(?:if)?\b/,
-  /@unittest\.skip(?:If|Unless)?\b/,
-  /\bpytest\.skip\s*\(/,
+  /^\s*(?:it|test|describe)\.skip\s*\(/,
+  /^\s*(?:it|test|describe)\.only\s*\(/,
+  /^\s*x(?:it|test|describe)\s*\(/,
+  /^\s*@pytest\.mark\.skip(?:if)?\b/,
+  /^\s*@unittest\.skip(?:If|Unless)?\b/,
+  /^\s*pytest\.skip\s*\(/,
 ];
 
 function isTestFile(filePath: string, patterns?: TestWeakeningPatterns): boolean {
@@ -43,6 +43,13 @@ export function checkTestIntegrityBaseline(
   event: GuardEvent,
   patterns?: TestWeakeningPatterns,
 ): GuardDecision | null {
+  if (event.diff !== undefined && typeof event.diff !== 'string') {
+    return {
+      action: 'block',
+      rule: 'G4-baseline',
+      reason: 'Fail-closed: event.diff must be a unified diff string.',
+    };
+  }
   if (!event.diff || event.diff.trim().length === 0) return null;
   if (event.args?.criteriaApproved === true) return null;
 
@@ -50,6 +57,13 @@ export function checkTestIntegrityBaseline(
   const skipRes = patterns?.skipPatterns?.length ? patterns.skipPatterns : DEFAULT_SKIP_PATTERNS;
 
   const fileSections = event.diff.split(/^diff --git /m).filter((s) => s.trim().length > 0);
+  if (fileSections.length === 0 || !/^diff --git /m.test(event.diff)) {
+    return {
+      action: 'block',
+      rule: 'G4-baseline',
+      reason: 'Fail-closed: non-empty diff does not match unified git diff format.',
+    };
+  }
   for (const section of fileSections) {
     const lines = section.split(/\r?\n/);
     const headerMatch = /^(?:a\/)?([^\s]+)\s+(?:b\/)?([^\s]+)/.exec(lines[0] ?? '');

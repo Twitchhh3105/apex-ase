@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import type { GuardDecision, GuardEvent, GuardEventType } from './contracts.js';
 import { evaluateGuardEvent } from './engine.js';
 import { discoverAdapterById } from './plugin-loader.js';
@@ -188,27 +187,13 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
       const { files, diff } =
         mode === 'staged' ? getStagedDiffAndFiles(cwd) : getCiDiffAndFiles(cwd, baseRef, headRef);
 
-      const stagedContent =
-        mode === 'staged'
-          ? files
-              .filter((f) => existsSync(join(cwd, f)))
-              .map((f) => {
-                try {
-                  return readFileSync(join(cwd, f), 'utf8');
-                } catch {
-                  return '';
-                }
-              })
-              .join('\n')
-          : '';
-
       const ev: GuardEvent = {
         source: mode === 'staged' ? `git:${hookKind}` : 'ci',
         event: mode === 'staged' ? hookKind : 'pre_push',
         mode: 'standalone',
         role: 'builder',
         tool: mode === 'staged' ? 'git_hook' : 'ci_check',
-        args: stagedContent ? { content: stagedContent } : {},
+        args: {},
         paths: files,
         diff,
         cwd,

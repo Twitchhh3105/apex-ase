@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+set -eu
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+
+__APEX_GUARD_CMD__ --staged --hook pre-push --cwd "$REPO_ROOT"

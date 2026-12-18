@@ -1,0 +1,11 @@
+core:
+  guard: [G1, G2, G3, G4, G5, G6, G7, G8, G9]
+  githooks: on
+  ci: on
+modules:
+  clarify: { state: experimental }
+  survey: { state: experimental }
+  pbt: { state: experimental }
+  mutation: { state: off }
+  parallel: { state: off }
+  memory: { state: experimental }

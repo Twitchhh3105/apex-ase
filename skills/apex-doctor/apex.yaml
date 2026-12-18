@@ -1,0 +1,15 @@
+name: apex-doctor
+layer: all
+standalone: true
+inputs:
+  - name: repoRoot
+    required: false
+    fallback: Use the current working directory.
+outputs:
+  - path: .apex/state/enforcement.json
+    format: json
+    description: Tier A/B/C enforcement coverage and canary probe results per harness surface.
+fallbacks:
+  noLedger: Write enforcement snapshot directly to .apex/state/enforcement.json.
+  noLsp: Not required for configuration and hook auditing.
+  noSecondHarness: Probe only detected local harnesses and mark absent ones clearly.

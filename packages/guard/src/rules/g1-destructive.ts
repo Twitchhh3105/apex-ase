@@ -190,17 +190,43 @@ function checkProcessSubstitutionShell(cmd: SimpleCommand): string | null {
   return null;
 }
 
+function extractAddedSqlFromDiff(diff: string): string {
+  const sections = diff.split(/^diff --git /m).filter(Boolean);
+  const addedSqlLines: string[] = [];
+  for (const sec of sections) {
+    const lines = sec.split(/\r?\n/);
+    const plusLine = lines.find((l) => l.startsWith('+++ b/'));
+    const filePath = plusLine ? plusLine.slice(6).trim() : '';
+    if (!/\.(?:sql|ddl|psql)$/i.test(filePath)) continue;
+    for (const line of lines) {
+      if (line.startsWith('+') && !line.startsWith('+++')) {
+        addedSqlLines.push(line.slice(1));
+      }
+    }
+  }
+  return addedSqlLines.join('\n');
+}
+
 export function checkG1Destructive(event: GuardEvent): GuardDecision | null {
   const cmdText = getCommandText(event);
 
-  // Check SQL DROP/TRUNCATE in non-T3 lanes across command text or diff/content
+  // Check SQL DROP/TRUNCATE in non-T3 lanes across command text, SQL writes, or .sql diff lines
   if (event.lane !== 'T3') {
     const contentCandidates: string[] = [];
     if (cmdText) contentCandidates.push(cmdText);
-    if (typeof event.args.content === 'string') contentCandidates.push(event.args.content);
-    if (typeof event.args.Content === 'string') contentCandidates.push(event.args.Content);
     if (typeof event.args.query === 'string') contentCandidates.push(event.args.query);
-    if (typeof event.diff === 'string') contentCandidates.push(event.diff);
+
+    const targetsSqlFile =
+      event.paths.length === 0 || event.paths.some((p) => /\.(?:sql|ddl|psql)$/i.test(p));
+    if (targetsSqlFile) {
+      if (typeof event.args.content === 'string') contentCandidates.push(event.args.content);
+      if (typeof event.args.Content === 'string') contentCandidates.push(event.args.Content);
+    }
+
+    if (typeof event.diff === 'string') {
+      const addedSql = extractAddedSqlFromDiff(event.diff);
+      if (addedSql) contentCandidates.push(addedSql);
+    }
 
     for (const candidate of contentCandidates) {
       if (SQL_DESTRUCTIVE_RE.test(candidate)) {

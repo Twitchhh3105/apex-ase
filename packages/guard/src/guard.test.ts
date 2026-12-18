@@ -74,6 +74,16 @@ describe('apex-guard G1: destructive commands & hook bypass', () => {
     expect(evaluateGuardEvent(baseEvent({ args: { command: 'rm -rf ./dist' } })).action).toBe('allow');
     expect(evaluateGuardEvent(baseEvent({ args: { command: 'git push --force-with-lease origin feat/login' } })).action).toBe('allow');
     expect(evaluateGuardEvent(baseEvent({ lane: 'T3', args: { command: 'psql -c "DROP TABLE temp_migration;"' } })).action).toBe('allow');
+    expect(
+      evaluateGuardEvent(
+        baseEvent({
+          source: 'git:pre_commit',
+          event: 'pre_commit',
+          paths: ['docs/spec.md'],
+          diff: 'diff --git a/docs/spec.md b/docs/spec.md\n--- a/docs/spec.md\n+++ b/docs/spec.md\n@@ -1 +1 @@\n+Document DROP TABLE rule.\n',
+        }),
+      ).action,
+    ).toBe('allow');
   });
 
   // Fail-closed
@@ -104,10 +114,21 @@ describe('apex-guard G2: protected paths', () => {
   });
 
   // >= 3 negative (allow)
-  it('allows normal source edits and read-only inspection of config files', () => {
+  it('allows normal source edits, kit template files, and read-only inspection of config files', () => {
     expect(evaluateGuardEvent(baseEvent({ tool: 'Edit', paths: ['src/index.ts'] })).action).toBe('allow');
     expect(evaluateGuardEvent(baseEvent({ tool: 'Write', paths: ['tests/unit/math.test.ts'] })).action).toBe('allow');
+    expect(evaluateGuardEvent(baseEvent({ tool: 'Edit', paths: ['templates/.apex/config.yaml'] })).action).toBe('allow');
     expect(evaluateGuardEvent(baseEvent({ tool: 'read_file', paths: ['.apex/config.yaml'] })).action).toBe('allow');
+  });
+
+  // Fail-closed
+  it('fails closed when .apex/criteria.lock is corrupted', () => {
+    const dir = makeTempDir();
+    mkdirSync(join(dir, '.apex'), { recursive: true });
+    writeFileSync(join(dir, '.apex', 'criteria.lock'), '{corrupted-lock', 'utf8');
+    const res = evaluateGuardEvent(baseEvent({ cwd: dir, tool: 'Edit', paths: ['src/app.ts'] }));
+    expect(res.action).toBe('block');
+    expect(res.rule).toBe('G2');
   });
 });
 
@@ -136,6 +157,14 @@ describe('apex-guard G3: secrets protection', () => {
     expect(evaluateGuardEvent(baseEvent({ tool: 'read_file', paths: ['.env.example'] })).action).toBe('allow');
     expect(evaluateGuardEvent(baseEvent({ tool: 'read_file', paths: ['.env.template'] })).action).toBe('allow');
     expect(evaluateGuardEvent(baseEvent({ tool: 'Write', paths: ['src/app.ts'], args: { content: 'export const port = 3000;' } })).action).toBe('allow');
+  });
+
+  // Fail-closed
+  it('fails closed in G3 check when shell command has unterminated quote', async () => {
+    const { checkG3Secrets } = await import('./rules/g3-secrets.js');
+    const res = checkG3Secrets(baseEvent({ tool: 'Bash', args: { command: 'cat ".env' } }));
+    expect(res?.action).toBe('block');
+    expect(res?.rule).toBe('G3');
   });
 });
 
@@ -264,7 +293,8 @@ describe('apex-guard G6: budget & repeated error circuit breaker', () => {
 });
 
 describe('apex-guard baseline test integrity & engine fail-closed + latency', () => {
-  it('blocks test weakening (skip/only and removed assertions) in pre_commit and ci', () => {
+  it('blocks test weakening (>=3 positive, >=3 negative, >=1 fail-closed) in pre_commit and ci', () => {
+    // Positive 1: added it.skip
     const skipDiff = [
       'diff --git a/tests/sum.test.ts b/tests/sum.test.ts',
       '--- a/tests/sum.test.ts',
@@ -275,9 +305,9 @@ describe('apex-guard baseline test integrity & engine fail-closed + latency', ()
       '   expect(1 + 1).toBe(2);',
       ' });',
     ].join('\n');
-
     expect(evaluateGuardEvent(baseEvent({ source: 'git:pre_commit', event: 'pre_commit', diff: skipDiff })).action).toBe('block');
 
+    // Positive 2: deleted assertion without replacement
     const deleteAssertDiff = [
       'diff --git a/tests/sum.test.ts b/tests/sum.test.ts',
       '--- a/tests/sum.test.ts',
@@ -287,9 +317,21 @@ describe('apex-guard baseline test integrity & engine fail-closed + latency', ()
       '-  expect(1 + 1).toBe(2);',
       ' });',
     ].join('\n');
-
     expect(evaluateGuardEvent(baseEvent({ source: 'ci', event: 'pre_push', diff: deleteAssertDiff })).action).toBe('block');
 
+    // Positive 3: unapproved test config modification
+    const configDiff = [
+      'diff --git a/vitest.config.ts b/vitest.config.ts',
+      '--- a/vitest.config.ts',
+      '+++ b/vitest.config.ts',
+      '@@ -1,3 +1,3 @@',
+      ' export default {',
+      '+  test: { passWithNoTests: true },',
+      ' };',
+    ].join('\n');
+    expect(evaluateGuardEvent(baseEvent({ source: 'ci', event: 'pre_push', diff: configDiff })).action).toBe('block');
+
+    // Negative 1: adding a stronger assertion in test file
     const addTestDiff = [
       'diff --git a/tests/sum.test.ts b/tests/sum.test.ts',
       '--- a/tests/sum.test.ts',
@@ -300,8 +342,32 @@ describe('apex-guard baseline test integrity & engine fail-closed + latency', ()
       '+  expect(2 + 2).toBe(4);',
       ' });',
     ].join('\n');
-
     expect(evaluateGuardEvent(baseEvent({ source: 'git:pre_commit', event: 'pre_commit', diff: addTestDiff })).action).toBe('allow');
+
+    // Negative 2: editing non-test production file
+    const prodDiff = [
+      'diff --git a/src/sum.ts b/src/sum.ts',
+      '--- a/src/sum.ts',
+      '+++ b/src/sum.ts',
+      '@@ -1,3 +1,3 @@',
+      '-export const add = (a: number, b: number) => a + b;',
+      '+export const add = (a: number, b: number): number => a + b;',
+    ].join('\n');
+    expect(evaluateGuardEvent(baseEvent({ source: 'git:pre_commit', event: 'pre_commit', diff: prodDiff })).action).toBe('allow');
+
+    // Negative 3: approved criteria change
+    expect(
+      evaluateGuardEvent(
+        baseEvent({ source: 'ci', event: 'pre_push', diff: deleteAssertDiff, args: { criteriaApproved: true } }),
+      ).action,
+    ).toBe('allow');
+
+    // Fail-closed: non-empty malformed diff
+    const malformedDiff = evaluateGuardEvent(
+      baseEvent({ source: 'ci', event: 'pre_push', diff: 'not a valid unified diff header' }),
+    );
+    expect(malformedDiff.action).toBe('block');
+    expect(malformedDiff.rule).toBe('G4-baseline');
   });
 
   it('fails closed on invalid event or CLI JSON input', async () => {

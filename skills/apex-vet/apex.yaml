@@ -1,0 +1,15 @@
+name: apex-vet
+layer: L1
+standalone: true
+inputs:
+  - name: skillPath
+    required: true
+    fallback: Ask the user for the local path to the skill directory or SKILL.md file.
+outputs:
+  - path: .apex/state/vet-report.json
+    format: json
+    description: Deterministic security scan verdict, findings, and SHA-256 digest.
+fallbacks:
+  noLedger: Emit vet report to stdout and .apex/state/vet-report.json without ledger rows.
+  noLsp: Not required for static skill scanning.
+  noSecondHarness: Static deterministic rules run identically on all harnesses.

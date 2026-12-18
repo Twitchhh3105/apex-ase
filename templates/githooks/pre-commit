@@ -1,0 +1,12 @@
+#!/usr/bin/env sh
+set -eu
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+
+# Run deterministic staged invariant check (G1-G3, baseline G4)
+__APEX_GUARD_CMD__ --staged --hook pre-commit --cwd "$REPO_ROOT"
+
+# Run naming-check if dev-tools exists in this repository (dogfooding)
+if [ -f "$REPO_ROOT/packages/dev-tools/dist/bin.js" ]; then
+  node "$REPO_ROOT/packages/dev-tools/dist/bin.js" naming-check --staged --root "$REPO_ROOT"
+fi

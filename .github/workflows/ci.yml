@@ -1,0 +1,27 @@
+name: APEX-ASE CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/build-workspace.mjs
+      - run: node scripts/build-workspace.mjs --noEmit
+      - run: node node_modules/vitest/vitest.mjs run
+      - name: Brand Independence Check
+        env:
+          APEX_NAMING_DENYLIST: ${{ secrets.APEX_NAMING_DENYLIST }}
+        run: node packages/dev-tools/dist/bin.js naming-check

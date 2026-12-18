@@ -1,0 +1,20 @@
+name: APEX Guard (Tier C)
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+
+jobs:
+  apex-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run APEX Guard CI
+        run: npx --yes apex-guard --ci --base "${{ github.event.pull_request.base.sha || github.event.before }}" --head "${{ github.sha }}"

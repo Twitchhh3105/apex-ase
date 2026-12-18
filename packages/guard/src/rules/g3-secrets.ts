@@ -59,6 +59,13 @@ export function checkG3Secrets(event: GuardEvent): GuardDecision | null {
 
   if (cmdText) {
     const parsed = parseShellCommand(cmdText);
+    if (parsed.unterminatedQuote) {
+      return {
+        action: 'block',
+        rule: 'G3',
+        reason: 'Fail-closed: unterminated shell quote while checking secret paths.',
+      };
+    }
     for (const cmd of parsed.commands) {
       for (const token of [...cmd.argv, ...cmd.redirects]) {
         const hit = isSecretPath(token);

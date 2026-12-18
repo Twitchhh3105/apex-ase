@@ -1,0 +1,264 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parse as parseYaml } from 'yaml';
+import { discoverPlugins, type ProbeResult } from '@apex-ase/guard';
+import { sha256Hex } from './vet.js';
+
+export interface DoctorReport {
+  ok: boolean;
+  repoRoot: string;
+  tierB: {
+    active: boolean;
+    hooksPath: string | null;
+    hookFilesPresent: boolean;
+  };
+  tierC: {
+    active: boolean;
+    workflows: string[];
+  };
+  probes: ProbeResult[];
+  coverageMatrix: Array<{
+    invariant: string;
+    tierA: string;
+    tierB: string;
+    tierC: string;
+  }>;
+  tokenOverhead: Record<string, { tokens: number; withinBudget: boolean; limit: number }>;
+  stackLock: {
+    stacks: Array<{ id: string; toolsMissing: string[] }>;
+    driftDetected: string[];
+  };
+  skillsLock: {
+    valid: boolean;
+    issues: string[];
+  };
+  warnings: string[];
+}
+
+function estimateTokens(text: string): number {
+  return Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
+}
+
+function getGitHooksPath(repoRoot: string): string | null {
+  if (!existsSync(join(repoRoot, '.git'))) return null;
+  try {
+    const out = execFileSync('git', ['config', '--get', 'core.hooksPath'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
+function computeSkillFrontmatterTokens(skillsDir: string): number {
+  if (!existsSync(skillsDir)) return 0;
+  let total = 0;
+  for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const skillMd = join(skillsDir, entry.name, 'SKILL.md');
+    if (!existsSync(skillMd)) continue;
+    const raw = readFileSync(skillMd, 'utf8');
+    const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+    if (fmMatch) total += estimateTokens(fmMatch[1]);
+  }
+  return total;
+}
+
+export async function runDoctor(
+  repoRoot: string,
+  opts: { probe?: boolean; kitRoot?: string } = {},
+): Promise<DoctorReport> {
+  const warnings: string[] = [];
+  const { adapters, stacks } = await discoverPlugins(opts.kitRoot ?? repoRoot);
+
+  // Tier B check
+  const hooksPath = getGitHooksPath(repoRoot);
+  const hookFilesPresent =
+    existsSync(join(repoRoot, '.apex', 'githooks', 'pre-commit')) &&
+    existsSync(join(repoRoot, '.apex', 'githooks', 'pre-push'));
+  const tierBActive = hooksPath === '.apex/githooks' && hookFilesPresent;
+  if (!tierBActive) {
+    warnings.push('Tier B git hooks are not active (core.hooksPath != .apex/githooks or hook scripts missing).');
+  }
+
+  // Tier C check
+  const workflows: string[] = [];
+  const ghWorkflowDir = join(repoRoot, '.github', 'workflows');
+  if (existsSync(ghWorkflowDir)) {
+    for (const f of readdirSync(ghWorkflowDir)) {
+      if (f.startsWith('apex-') && (f.endsWith('.yml') || f.endsWith('.yaml'))) {
+        workflows.push(`.github/workflows/${f}`);
+      }
+    }
+  }
+  if (existsSync(join(repoRoot, '.gitlab-ci.yml'))) {
+    workflows.push('.gitlab-ci.yml');
+  }
+  const tierCActive = workflows.length > 0;
+  if (!tierCActive) {
+    warnings.push('Tier C CI workflow not found (.github/workflows/apex-*.yml).');
+  }
+
+  // Tier A probes
+  const probes: ProbeResult[] = [];
+  const installedHarnesses: string[] = [];
+  if (existsSync(join(repoRoot, '.claude', 'settings.json'))) installedHarnesses.push('claude-code');
+  if (existsSync(join(repoRoot, '.agents', 'hooks.json'))) installedHarnesses.push('antigravity');
+
+  if (opts.probe) {
+    for (const adapter of adapters) {
+      if (!installedHarnesses.includes(adapter.id)) continue;
+      for (const surface of adapter.surfaces()) {
+        const res = await adapter.probe(surface, repoRoot);
+        probes.push(res);
+      }
+    }
+    const stateDir = join(repoRoot, '.apex', 'state');
+    if (existsSync(join(repoRoot, '.apex'))) {
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(
+        join(stateDir, 'enforcement.json'),
+        JSON.stringify({ probedAt: new Date().toISOString(), tierBActive, tierCActive, probes }, null, 2) + '\n',
+        'utf8',
+      );
+    }
+  } else {
+    const enfPath = join(repoRoot, '.apex', 'state', 'enforcement.json');
+    if (existsSync(enfPath)) {
+      try {
+        const prev = JSON.parse(readFileSync(enfPath, 'utf8')) as { probes?: ProbeResult[] };
+        if (Array.isArray(prev.probes)) probes.push(...prev.probes);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const verifiedTierASurfaces = probes.filter((p) => p.liveEnforcement === 'verified');
+  const tierALabel =
+    probes.length === 0
+      ? 'not probed'
+      : verifiedTierASurfaces.length === probes.length
+        ? 'verified'
+        : verifiedTierASurfaces.length > 0
+          ? `partial (${verifiedTierASurfaces.map((p) => `${p.harness}:${p.surface}`).join(', ')})`
+          : 'unverified (handler canary only)';
+
+  for (const p of probes) {
+    if (p.liveEnforcement !== 'verified') {
+      warnings.push(`Surface ${p.harness}:${p.surface} Tier A status is '${p.liveEnforcement}': ${p.notes}`);
+    }
+  }
+
+  const invariants = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9'];
+  const coverageMatrix = invariants.map((inv) => ({
+    invariant: inv,
+    tierA: ['G1', 'G2', 'G3', 'G5', 'G6'].includes(inv) ? tierALabel : 'M1+ (planned)',
+    tierB: ['G1', 'G2', 'G3', 'G4'].includes(inv) ? (tierBActive ? 'active' : 'missing') : 'n/a',
+    tierC: ['G1', 'G2', 'G3', 'G4'].includes(inv) ? (tierCActive ? 'configured' : 'missing') : 'M2+ (planned)',
+  }));
+
+  // Baseline token overhead (< 2000)
+  const tokenOverhead: DoctorReport['tokenOverhead'] = {};
+  const agentsMd = existsSync(join(repoRoot, 'AGENTS.md')) ? readFileSync(join(repoRoot, 'AGENTS.md'), 'utf8') : '';
+  if (installedHarnesses.includes('claude-code') || existsSync(join(repoRoot, 'CLAUDE.md'))) {
+    const claudeMd = existsSync(join(repoRoot, 'CLAUDE.md')) ? readFileSync(join(repoRoot, 'CLAUDE.md'), 'utf8') : '';
+    const tokens =
+      estimateTokens(claudeMd) +
+      estimateTokens(agentsMd) +
+      computeSkillFrontmatterTokens(join(repoRoot, '.claude', 'skills'));
+    tokenOverhead['claude-code'] = { tokens, withinBudget: tokens < 2000, limit: 2000 };
+    if (tokens >= 2000) warnings.push(`Claude Code baseline token overhead (${tokens}) exceeds 2000.`);
+  }
+  if (installedHarnesses.includes('antigravity') || existsSync(join(repoRoot, '.agents'))) {
+    const rulePath = join(repoRoot, '.agents', 'rules', 'apex-core.md');
+    const ruleText = existsSync(rulePath) ? readFileSync(rulePath, 'utf8') : '';
+    const tokens =
+      estimateTokens(agentsMd) +
+      estimateTokens(ruleText) +
+      computeSkillFrontmatterTokens(join(repoRoot, '.agents', 'skills'));
+    tokenOverhead['antigravity'] = { tokens, withinBudget: tokens < 2000, limit: 2000 };
+    if (tokens >= 2000) warnings.push(`Antigravity baseline token overhead (${tokens}) exceeds 2000.`);
+  }
+
+  // Stack lock + drift check
+  const lockedStacks: Array<{ id: string; toolsMissing: string[] }> = [];
+  const lockIds = new Set<string>();
+  const stackLockPath = join(repoRoot, '.apex', 'stack.lock');
+  if (existsSync(stackLockPath)) {
+    try {
+      const parsed = parseYaml(readFileSync(stackLockPath, 'utf8')) as {
+        stacks?: Array<{ id: string }>;
+      };
+      for (const s of parsed?.stacks ?? []) {
+        lockIds.add(s.id);
+        const pack = stacks.find((p) => p.id === s.id);
+        const missing: string[] = [];
+        if (pack) {
+          const cmds = pack.commands(repoRoot);
+          if (!cmds.format) missing.push('format');
+          if (!cmds.typecheck) missing.push('typecheck');
+          if (!cmds.lint) missing.push('lint');
+          if (!cmds.testAll) missing.push('testAll');
+        }
+        if (s.id === 'generic' || missing.length > 0) {
+          warnings.push(`Stack '${s.id}' missing automated commands: ${missing.join(', ') || 'all'}.`);
+        }
+        lockedStacks.push({ id: s.id, toolsMissing: missing });
+      }
+    } catch {
+      warnings.push('Failed to parse .apex/stack.lock.');
+    }
+  }
+
+  const driftDetected: string[] = [];
+  for (const pack of stacks) {
+    if (pack.id === 'generic') continue;
+    const det = pack.detect(repoRoot);
+    if (det && !lockIds.has(pack.id)) {
+      driftDetected.push(pack.id);
+      warnings.push(`Stack drift detected: '${pack.id}' markers found. Run: apex add stack ${pack.id}`);
+    }
+  }
+
+  // Skills lock verification
+  const skillIssues: string[] = [];
+  const skillsLockPath = join(repoRoot, 'skills-lock.json');
+  if (existsSync(skillsLockPath)) {
+    try {
+      const lock = JSON.parse(readFileSync(skillsLockPath, 'utf8')) as {
+        skills?: Record<string, { sha256: string; paths?: string[] }>;
+      };
+      for (const [name, info] of Object.entries(lock.skills ?? {})) {
+        for (const rel of info.paths ?? []) {
+          const full = join(repoRoot, rel);
+          if (!existsSync(full)) {
+            skillIssues.push(`Missing locked skill file: ${rel}`);
+          } else if (sha256Hex(readFileSync(full, 'utf8')) !== info.sha256) {
+            skillIssues.push(`Hash mismatch for locked skill '${name}' at ${rel}`);
+          }
+        }
+      }
+    } catch {
+      skillIssues.push('Corrupted skills-lock.json');
+    }
+  }
+
+  const ok = tierBActive && tierCActive && skillIssues.length === 0;
+  return {
+    ok,
+    repoRoot,
+    tierB: { active: tierBActive, hooksPath, hookFilesPresent },
+    tierC: { active: tierCActive, workflows },
+    probes,
+    coverageMatrix,
+    tokenOverhead,
+    stackLock: { stacks: lockedStacks, driftDetected },
+    skillsLock: { valid: skillIssues.length === 0, issues: skillIssues },
+    warnings,
+  };
+}

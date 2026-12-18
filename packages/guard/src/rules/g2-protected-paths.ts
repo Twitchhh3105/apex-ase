@@ -32,22 +32,32 @@ const MUTATING_SHELL_BINS = new Set([
   'rmdir',
 ]);
 
-const PROTECTED_PATH_REGEXES: Array<{ re: RegExp; label: string }> = [
-  { re: /(?:^|\/)\.claude\/settings(?:\.local)?\.json$/i, label: '.claude/settings.json' },
-  { re: /(?:^|\/)\.claude\/hooks(?:\/|$)/i, label: '.claude/hooks/' },
-  { re: /(?:^|\/)\.agents\/hooks\.json$/i, label: '.agents/hooks.json' },
-  { re: /(?:^|\/)\.agents\/plugins\/apex-ase(?:\/|$)/i, label: '.agents/plugins/apex-ase/' },
-  { re: /(?:^|\/)\.codex(?:\/|$)/i, label: '.codex/' },
-  { re: /(?:^|\/)\.cursor\/hooks(?:\/|$)/i, label: '.cursor/hooks/' },
-  { re: /(?:^|\/)\.apex\/githooks(?:\/|$)/i, label: '.apex/githooks/' },
-  { re: /(?:^|\/)\.git\/hooks(?:\/|$)/i, label: '.git/hooks/' },
-  { re: /(?:^|\/)skills-lock\.json$/i, label: 'skills-lock.json' },
-  { re: /(?:^|\/)\.apex\/config\.yaml$/i, label: '.apex/config.yaml' },
-  { re: /(?:^|\/)\.apex\/stack\.lock$/i, label: '.apex/stack.lock' },
-  { re: /(?:^|\/)\.apex\/criteria\.lock$/i, label: '.apex/criteria.lock' },
-  { re: /(?:^|\/)\.github\/workflows\/apex-[^/]+\.ya?ml$/i, label: 'APEX CI workflow' },
-  { re: /(?:^|\/)\.apex\/\.probe-canary-blocked$/i, label: 'APEX probe canary path' },
+const PROTECTED_PATH_SPECS: Array<{ rel: string; label: string }> = [
+  { rel: '\\.claude\\/settings(?:\\.local)?\\.json$', label: '.claude/settings.json' },
+  { rel: '\\.claude\\/hooks(?:\\/|$)', label: '.claude/hooks/' },
+  { rel: '\\.agents\\/hooks\\.json$', label: '.agents/hooks.json' },
+  { rel: '\\.agents\\/plugins\\/apex-ase(?:\\/|$)', label: '.agents/plugins/apex-ase/' },
+  { rel: '\\.codex(?:\\/|$)', label: '.codex/' },
+  { rel: '\\.cursor\\/hooks(?:\\/|$)', label: '.cursor/hooks/' },
+  { rel: '\\.apex\\/githooks(?:\\/|$)', label: '.apex/githooks/' },
+  { rel: '\\.git\\/hooks(?:\\/|$)', label: '.git/hooks/' },
+  { rel: 'skills-lock\\.json$', label: 'skills-lock.json' },
+  { rel: '\\.apex\\/config\\.yaml$', label: '.apex/config.yaml' },
+  { rel: '\\.apex\\/stack\\.lock$', label: '.apex/stack.lock' },
+  { rel: '\\.apex\\/criteria\\.lock$', label: '.apex/criteria.lock' },
+  { rel: '\\.github\\/workflows\\/apex-[^/]+\\.ya?ml$', label: 'APEX CI workflow' },
+  { rel: '\\.apex\\/\\.probe-canary-blocked$', label: 'APEX probe canary path' },
 ];
+
+const ROOT_PROTECTED_REGEXES = PROTECTED_PATH_SPECS.map((s) => ({
+  re: new RegExp(`^${s.rel}`, 'i'),
+  label: s.label,
+}));
+
+const EXTERNAL_PROTECTED_REGEXES = PROTECTED_PATH_SPECS.map((s) => ({
+  re: new RegExp(`(?:^|\\/)${s.rel}`, 'i'),
+  label: s.label,
+}));
 
 function normalizePath(p: string, cwd: string): string {
   const cleaned = p.trim().replace(/\\/g, '/');
@@ -59,24 +69,32 @@ function normalizePath(p: string, cwd: string): string {
   return cleaned.replace(/^\.\//, '');
 }
 
-function loadLockedTests(cwd: string): string[] {
+function loadLockedTests(cwd: string): { lockedTests: string[]; error?: string } {
   const lockPath = join(cwd, '.apex', 'criteria.lock');
-  if (!existsSync(lockPath)) return [];
+  if (!existsSync(lockPath)) return { lockedTests: [] };
   try {
     const raw = readFileSync(lockPath, 'utf8');
     const parsed = JSON.parse(raw) as { lockedTests?: unknown };
-    if (Array.isArray(parsed.lockedTests)) {
-      return parsed.lockedTests.filter((x): x is string => typeof x === 'string');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { lockedTests: [], error: 'Fail-closed: .apex/criteria.lock must be a JSON object.' };
     }
+    if (parsed.lockedTests !== undefined && !Array.isArray(parsed.lockedTests)) {
+      return { lockedTests: [], error: 'Fail-closed: .apex/criteria.lock lockedTests must be an array.' };
+    }
+    const lockedTests = Array.isArray(parsed.lockedTests)
+      ? parsed.lockedTests.filter((x): x is string => typeof x === 'string')
+      : [];
+    return { lockedTests };
   } catch {
-    // Malformed criteria.lock will be handled safely
+    return { lockedTests: [], error: 'Fail-closed: unable to parse .apex/criteria.lock.' };
   }
-  return [];
 }
 
 function matchesProtected(normPath: string, lockedTests: string[]): string | null {
   if (!normPath) return null;
-  for (const { re, label } of PROTECTED_PATH_REGEXES) {
+  const isExternalOrAbs = normPath.startsWith('/') || normPath.startsWith('~/') || /^[a-zA-Z]:\//.test(normPath);
+  const patterns = isExternalOrAbs ? EXTERNAL_PROTECTED_REGEXES : ROOT_PROTECTED_REGEXES;
+  for (const { re, label } of patterns) {
     if (re.test(normPath)) return label;
   }
   for (const locked of lockedTests) {
@@ -107,7 +125,14 @@ export function checkG2ProtectedPaths(event: GuardEvent): GuardDecision | null {
   // Read-only tools are allowed on non-secret protected configs unless explicitly blocked by G3
   if (READ_ONLY_TOOLS.has(event.tool)) return null;
 
-  const lockedTests = loadLockedTests(event.cwd);
+  const { lockedTests, error } = loadLockedTests(event.cwd);
+  if (error) {
+    return {
+      action: 'block',
+      rule: 'G2',
+      reason: error,
+    };
+  }
   const paths = extractTargetPaths(event);
 
   for (const p of paths) {
@@ -133,6 +158,13 @@ export function checkG2ProtectedPaths(event: GuardEvent): GuardDecision | null {
 
   if (cmdText) {
     const parsed = parseShellCommand(cmdText);
+    if (parsed.unterminatedQuote) {
+      return {
+        action: 'block',
+        rule: 'G2',
+        reason: 'Fail-closed: unterminated shell quote while checking protected paths.',
+      };
+    }
     for (const cmd of parsed.commands) {
       for (const redir of cmd.redirects) {
         const norm = normalizePath(redir, event.cwd);

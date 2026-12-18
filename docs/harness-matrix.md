@@ -1,0 +1,45 @@
+# Harness Matrix (Verified Configuration & Probe Results)
+
+> Last verified: **2026-12-18**  
+> Verification policy: Every entry below was verified directly against local CLI `--help`, local Antigravity built-in customization docs, official web documentation, and live `apex doctor --probe` execution.
+
+## 1. Wave 1 Mapping & Verified Facts
+
+| Component | Claude Code (`claude 2.1.329`) | Antigravity 2.0 (`CLI`, `IDE`, `Desktop`) |
+|---|---|---|
+| Root instruction file | `CLAUDE.md` (pointer to `@AGENTS.md`) | `AGENTS.md` |
+| Scoped rules | Local rules / `CLAUDE.md` | `.agents/rules/*.md` |
+| Skills discovery path | `.claude/skills/<name>/SKILL.md` only (does **not** read `.agents/skills/`) | `.agents/skills/<name>/SKILL.md` |
+| Plugin packaging | `.claude-plugin/plugin.json` + `hooks/hooks.json` | `.agents/plugins/apex-ase/plugin.json` + root `hooks.json` (not `hooks/hooks.json`) + `rules/AGENTS.md` + `skills/` |
+| Hook configuration | `.claude/settings.json` (`PreToolUse`, `PostToolUse`, `Stop`, `SubagentStop`, `SessionStart`, `PreCompact`) | `.agents/hooks.json` or `<plugin>/hooks.json` (`PreToolUse`, `PostToolUse`, `SessionStart`, `Stop`) |
+| Hook blocking contract | **Exit code `2`** + `stderr` hard-blocks (`exit 1` fails open as non-blocking error). `exit 0` JSON `hookSpecificOutput.permissionDecision` supports `allow`/`deny`/`ask`. | **Exit code `0` required** + strict camelCase protojson (`{"decision":"deny","reason":"..."}` for `PreToolUse`; `{"decision":"continue","reason":"..."}` for `Stop`). Non-zero exit or malformed JSON **fails open** for user/workspace hooks. |
+| Headless execution | `claude -p "<prompt>"` | `agy -p "<prompt>"` |
+| Sandbox | Built-in OS/tool sandbox + permission rules | App/CLI permission policies & terminal sandbox (`doctor` recommends container if OS sandbox absent) |
+
+## 2. Live Probe Results on This Workstation (2026-12-18)
+
+Measured via `node packages/cli/dist/bin.js doctor --probe` against `C:\Users\Educa\Desktop\project\apex-ase` (recorded in `.apex/state/enforcement.json`):
+
+| Harness | Surface | Hook Wired | Canary Blocked | Live Enforcement | Probe Latency (cold-start subprocess) | Notes |
+|---|---|---|---|---|---|---|
+| `claude-code` | `cli` | `true` | `true` | `verified` | `83 ms` | `claude 2.1.329` present on PATH; `PreToolUse` returned exit code `2` against `.apex/.probe-canary-blocked` |
+| `antigravity` | `cli` | `true` | `true` | `unverified` | `82 ms` | Handler returned exit `0` + `{"decision":"deny"}`; `agy` CLI binary absent from PATH |
+| `antigravity` | `ide` | `true` | `true` | `unverified` | `80 ms` | Antigravity IDE detected locally; handler verified locally, live IDE `PreToolUse` firing unverified (Tier B+C active) |
+| `antigravity` | `desktop` | `true` | `true` | `unverified` | `79 ms` | Handler verified locally, live Desktop 2.0 `PreToolUse` firing unverified (Tier B+C active) |
+
+- **In-process guard evaluation vs cold-start CLI subprocess:** In-process `evaluateGuardEvent` p95 latency is `< 5 ms` (well below the `150 ms` Tier A target); Windows cold-start Node subprocess spawning during `doctor --probe` measured `79–83 ms`.
+- **Tier B (`core.hooksPath=.apex/githooks`):** `ACTIVE` (`pre-commit`, `commit-msg`, `pre-push`).
+- **Tier C (`.github/workflows/apex-guard.yml`):** `CONFIGURED`.
+- **Baseline Token Overhead (limit `< 2000`):** `claude-code` `~505` tokens, `antigravity` `~803` tokens.
+
+## 3. Sources
+
+- Claude Code CLI local inspection: `claude --version` (`2.1.329 (Claude Code)`), `claude --help`, `claude plugin --help` (2026-12-18).
+- Claude Code official hooks & skills docs: `claude.com` hook lifecycle reference (`PreToolUse` exit code 2, `permissionDecision`, `.claude/skills/` discovery).
+- Antigravity 2.0 built-in customization docs (inspected 2026-12-18):
+  - `agy-customizations/SKILL.md`
+  - `agy-customizations/docs/hooks.md`
+  - `agy-customizations/docs/plugins.md`
+  - `agy-customizations/docs/rules.md`
+  - `agy-customizations/docs/skills.md`
+  - `antigravity_guide/SKILL.md`, `references/cli.md`, `references/app.md`
