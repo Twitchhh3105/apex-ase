@@ -1,0 +1,18 @@
+name: apex-audit
+layer: L4
+standalone: true
+inputs:
+  - name: diff
+    required: false
+    fallback: Inspect current git working tree or staged diff when no diff file is given.
+  - name: criteria
+    required: false
+    fallback: Audit against deterministic guard rules and general code integrity when no criteria file exists.
+outputs:
+  - path: .apex/state/audit.json
+    format: json
+    description: Independent audit verdict (pass or fail) and detailed findings.
+fallbacks:
+  noLedger: Write audit.json to .apex/state/audit.json without updating ledger rows.
+  noLsp: Inspect unified git diff hunks directly.
+  noSecondHarness: Run deterministic diff and guard audit locally when a cross-family headless runner is absent.

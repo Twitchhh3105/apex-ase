@@ -1,0 +1,18 @@
+name: apex-lock
+layer: L4
+standalone: true
+inputs:
+  - name: specPath
+    required: true
+    fallback: Locate the latest delta.md under changes/ or ask the user for a spec file path.
+  - name: approval
+    required: false
+    fallback: Auto-lock in T1; require --approved-by and --signature in T2-T3.
+outputs:
+  - path: .apex/criteria.lock
+    format: json
+    description: SHA-256 locked acceptance criteria and locked test list.
+fallbacks:
+  noLedger: Write .apex/criteria.lock directly without updating a ledger change phase.
+  noLsp: Parse @REQ-xxx tags directly from Markdown text.
+  noSecondHarness: Deterministic hashing works identically across all harnesses.

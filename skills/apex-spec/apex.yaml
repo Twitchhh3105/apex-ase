@@ -1,0 +1,18 @@
+name: apex-spec
+layer: L3
+standalone: true
+inputs:
+  - name: request
+    required: true
+    fallback: Use the user's inline requirement description when no prior route exists.
+  - name: changeId
+    required: false
+    fallback: Derive a deterministic slug id from the request text.
+outputs:
+  - path: changes/<id>/delta.md
+    format: markdown
+    description: Delta specification folder containing intent.md, delta.md, design.md, and tasks.md.
+fallbacks:
+  noLedger: Write specification files under changes/<id>/ without updating ledger state.
+  noLsp: Reference file paths directly without symbol index lookups.
+  noSecondHarness: Authoring runs cleanly inside a single harness context.

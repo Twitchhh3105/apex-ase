@@ -157,9 +157,9 @@ export async function runDoctor(
   const invariants = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9'];
   const coverageMatrix = invariants.map((inv) => ({
     invariant: inv,
-    tierA: ['G1', 'G2', 'G3', 'G5', 'G6'].includes(inv) ? tierALabel : 'M1+ (planned)',
-    tierB: ['G1', 'G2', 'G3', 'G4'].includes(inv) ? (tierBActive ? 'active' : 'missing') : 'n/a',
-    tierC: ['G1', 'G2', 'G3', 'G4'].includes(inv) ? (tierCActive ? 'configured' : 'missing') : 'M2+ (planned)',
+    tierA: ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G9'].includes(inv) ? tierALabel : 'M2+ (planned)',
+    tierB: ['G1', 'G2', 'G3', 'G4', 'G7'].includes(inv) ? (tierBActive ? 'active' : 'missing') : 'n/a',
+    tierC: ['G1', 'G2', 'G3', 'G4', 'G7'].includes(inv) ? (tierCActive ? 'configured' : 'missing') : 'M2+ (planned)',
   }));
 
   // Baseline token overhead (< 2000)

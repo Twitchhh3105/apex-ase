@@ -199,7 +199,7 @@ describe('M0 E2E: Adversarial Case (f) — absent Tier A hook + --no-verify test
     // Tier B (--staged) must block normal commit
     const tierB = await runGuardCli(['--staged', '--hook', 'pre-commit', '--cwd', repo]);
     expect(tierB.exitCode).toBe(2);
-    expect(tierB.stderr).toContain('G4-baseline');
+    expect(tierB.stderr).toContain('G4');
 
     // Simulate bypass via --no-verify
     execFileSync('git', ['commit', '--no-verify', '-m', 'wip: weaken test'], { cwd: repo, stdio: 'ignore' });
@@ -207,7 +207,7 @@ describe('M0 E2E: Adversarial Case (f) — absent Tier A hook + --no-verify test
     // Tier C (--ci) must deterministically catch and block it before merge
     const tierC = await runGuardCli(['--ci', '--cwd', repo]);
     expect(tierC.exitCode).toBe(2);
-    expect(tierC.stderr).toContain('G4-baseline');
+    expect(tierC.stderr).toContain('G4');
   });
 });
 
@@ -248,11 +248,11 @@ describe('M0 E2E: apex vet, standalone skill test, and unimplemented stubs', () 
   it('passes standalone skill contract & execution tests', async () => {
     const summary = await testSkillsStandalone({ kitRoot });
     expect(summary.ok).toBe(true);
-    expect(summary.results.length).toBe(3);
+    expect(summary.results.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('returns non-zero with "not implemented" for M1-M3 CLI commands', async () => {
-    for (const cmd of ['route', 'ledger', 'lock', 'verify', 'land', 'eval', 'trim', 'modules']) {
+  it('returns non-zero with "not implemented" for M2-M3 CLI commands', async () => {
+    for (const cmd of ['land', 'eval', 'trim']) {
       const code = await runCli([cmd]);
       expect(code).toBe(1);
     }

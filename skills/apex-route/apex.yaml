@@ -1,0 +1,18 @@
+name: apex-route
+layer: L0
+standalone: true
+inputs:
+  - name: request
+    required: true
+    fallback: Ask the user for a short description of the requested change.
+  - name: files
+    required: false
+    fallback: Infer scope from the request text when explicit file paths are omitted.
+outputs:
+  - path: .apex/state/route.json
+    format: json
+    description: Computed risk lane, deterministic signals S1-S4, and override rationale.
+fallbacks:
+  noLedger: Emit route.json directly without creating a change row.
+  noLsp: Use path globs and .apex/risk-zones.yaml for deterministic checks.
+  noSecondHarness: Deterministic routing runs identically across all harnesses.

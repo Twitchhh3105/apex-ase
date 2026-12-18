@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { evaluateGuardEvent, type GuardEvent } from './index.js';
+import { evaluateGuardEvent, evaluateGuardEventAsync, openLedger, type GuardEvent, type StackPack } from './index.js';
 import { runGuardCli } from './cli.js';
 
 const tempDirs: string[] = [];
@@ -367,7 +367,191 @@ describe('apex-guard baseline test integrity & engine fail-closed + latency', ()
       baseEvent({ source: 'ci', event: 'pre_push', diff: 'not a valid unified diff header' }),
     );
     expect(malformedDiff.action).toBe('block');
-    expect(malformedDiff.rule).toBe('G4-baseline');
+    expect(malformedDiff.rule).toBe('G4');
+
+    // Tier A pre_tool test weakening & spec loosening
+    const preToolSkip = evaluateGuardEvent(
+      baseEvent({
+        tool: 'Edit',
+        paths: ['tests/sum.test.ts'],
+        args: {
+          old_string: 'it("works", () => {\n  expect(1).toBe(1);\n});',
+          new_string: 'it.skip("works", () => {\n  expect(1).toBe(1);\n});',
+        },
+      }),
+    );
+    expect(preToolSkip.action).toBe('block');
+    expect(preToolSkip.rule).toBe('G4');
+
+    const preToolSpecLoosen = evaluateGuardEvent(
+      baseEvent({
+        tool: 'Edit',
+        paths: ['specs/auth/delta.md'],
+        args: {
+          old_string: '- @REQ-001: Must verify signature\n- @REQ-002: Must reject expired',
+          new_string: '- @REQ-001: Must verify signature',
+        },
+      }),
+    );
+    expect(preToolSpecLoosen.action).toBe('block');
+    expect(preToolSpecLoosen.rule).toBe('G4');
+  });
+
+  it('enforces G7 dependency existence and typosquat detection (>=3 positive, >=3 negative, >=1 fail-closed)', async () => {
+    const mockStacks: StackPack[] = [
+      {
+        id: 'ts-js',
+        detect: () => null,
+        commands: () => ({ format: null, typecheck: null, lint: null, testRelated: () => null, testAll: null, build: null }),
+        testWeakening: { testFileGlobs: [], assertPatterns: [], skipPatterns: [], fixtureGlobs: [], testConfigFiles: [] },
+        depExists: async (name: string) => ['zod', 'vitest', 'lodash'].includes(name),
+        symbols: { treeSitterGrammar: 'none', exportedSymbolQuery: '' },
+        gates: () => ({}),
+      },
+      {
+        id: 'python',
+        detect: () => null,
+        commands: () => ({ format: null, typecheck: null, lint: null, testRelated: () => null, testAll: null, build: null }),
+        testWeakening: { testFileGlobs: [], assertPatterns: [], skipPatterns: [], fixtureGlobs: [], testConfigFiles: [] },
+        depExists: async (name: string) => ['pytest', 'requests'].includes(name),
+        symbols: { treeSitterGrammar: 'none', exportedSymbolQuery: '' },
+        gates: () => ({}),
+      },
+    ];
+
+    // Positive 1: npm typosquat (sync & async)
+    const typoNpm = await evaluateGuardEventAsync(
+      baseEvent({ tool: 'Bash', args: { command: 'npm install lodahs' } }),
+      { stacks: mockStacks },
+    );
+    expect(typoNpm.action).toBe('block');
+    expect(typoNpm.rule).toBe('G7');
+
+    // Positive 2: python typosquat
+    const typoPy = await evaluateGuardEventAsync(
+      baseEvent({ tool: 'Bash', args: { command: 'pip install reqeusts' } }),
+      { stacks: mockStacks },
+    );
+    expect(typoPy.action).toBe('block');
+    expect(typoPy.rule).toBe('G7');
+
+    // Positive 3: hallucinated package via depExists -> false
+    const fakePkg = await evaluateGuardEventAsync(
+      baseEvent({ tool: 'Bash', args: { command: 'pnpm add nonexistent-hallucinated-lib-999' } }),
+      { stacks: mockStacks },
+    );
+    expect(fakePkg.action).toBe('block');
+    expect(fakePkg.rule).toBe('G7');
+
+    // Negative 1: valid npm package
+    const okNpm = await evaluateGuardEventAsync(
+      baseEvent({ tool: 'Bash', args: { command: 'npm install zod' } }),
+      { stacks: mockStacks },
+    );
+    expect(okNpm.action).toBe('allow');
+
+    // Negative 2: valid python package
+    const okPy = await evaluateGuardEventAsync(
+      baseEvent({ tool: 'Bash', args: { command: 'uv add pytest' } }),
+      { stacks: mockStacks },
+    );
+    expect(okPy.action).toBe('allow');
+
+    // Negative 3: workspace / local install path
+    const okLocal = await evaluateGuardEventAsync(
+      baseEvent({ tool: 'Bash', args: { command: 'pnpm add ./packages/guard' } }),
+      { stacks: mockStacks },
+    );
+    expect(okLocal.action).toBe('allow');
+
+    // Fail-closed: malformed package.json write or throwing depExists
+    const badPkgJson = await evaluateGuardEventAsync(
+      baseEvent({ tool: 'Write', paths: ['package.json'], args: { content: '{bad json' } }),
+      { stacks: mockStacks },
+    );
+    expect(badPkgJson.action).toBe('block');
+    expect(badPkgJson.rule).toBe('G7');
+  });
+
+  it('enforces G9 pipeline phase gates (>=3 positive, >=3 negative, >=1 fail-closed)', () => {
+    const dir = makeTempDir();
+    const ledger = openLedger(dir);
+    try {
+      ledger.createChange({
+        id: 'chg-g9',
+        lane: 'T1',
+        phase: 'specified',
+        route_json: '{}',
+        harness: 'claude-code',
+        surface: 'cli',
+        enforcement_level: 'A',
+      });
+      ledger.createTask({
+        id: 't1',
+        change_id: 'chg-g9',
+        title: 'Task 1',
+        status: 'pending',
+        owner_role: 'builder',
+        attempts: 0,
+        worktree: null,
+      });
+
+      // Positive 1: editing production code before lock & slice
+      const preSlice = evaluateGuardEvent(
+        baseEvent({ mode: 'pipeline', change_id: 'chg-g9', task_id: 't1', cwd: dir, tool: 'Edit', paths: ['src/app.ts'] }),
+      );
+      expect(preSlice.action).toBe('block');
+      expect(preSlice.rule).toBe('G9');
+
+      // Advance to sliced (still no red test) -> Positive 2: TDD gate blocks production code
+      ledger.updateChangePhase('chg-g9', 'sliced');
+      const noRed = evaluateGuardEvent(
+        baseEvent({ mode: 'pipeline', change_id: 'chg-g9', task_id: 't1', cwd: dir, tool: 'Edit', paths: ['src/app.ts'] }),
+      );
+      expect(noRed.action).toBe('block');
+      expect(noRed.rule).toBe('G9');
+
+      // Record red test -> Positive 3: block landing while evidence is fail
+      ledger.recordEvidence(
+        { task_id: 't1', criterion_id: 'TDD-RED-1', status: 'fail', command: 'vitest', exit_code: 1, log_path: null, audit_run_id: null },
+        'builder',
+      );
+      const blockLand = evaluateGuardEvent(
+        baseEvent({ mode: 'pipeline', change_id: 'chg-g9', task_id: 't1', cwd: dir, tool: 'apex_land', args: { targetPhase: 'landed' } }),
+      );
+      expect(blockLand.action).toBe('block');
+      expect(blockLand.rule).toBe('G9');
+
+      // Negative 1: editing test file before red test is allowed (even during specified/sliced)
+      expect(
+        evaluateGuardEvent(
+          baseEvent({ mode: 'pipeline', change_id: 'chg-g9', task_id: 't1', cwd: dir, tool: 'Edit', paths: ['tests/app.test.ts'] }),
+        ).action,
+      ).toBe('allow');
+
+      // Negative 2: editing production code after red test is recorded in sliced/building phase
+      expect(
+        evaluateGuardEvent(
+          baseEvent({ mode: 'pipeline', change_id: 'chg-g9', task_id: 't1', cwd: dir, tool: 'Edit', paths: ['src/app.ts'] }),
+        ).action,
+      ).toBe('allow');
+
+      // Negative 3: standalone mode ignores G9 phase gates
+      expect(
+        evaluateGuardEvent(
+          baseEvent({ mode: 'standalone', cwd: dir, tool: 'Edit', paths: ['src/app.ts'] }),
+        ).action,
+      ).toBe('allow');
+
+      // Fail-closed: pipeline mode missing change_id
+      const failClosed = evaluateGuardEvent(
+        baseEvent({ mode: 'pipeline', cwd: dir, tool: 'Edit', paths: ['src/app.ts'] }),
+      );
+      expect(failClosed.action).toBe('block');
+      expect(failClosed.rule).toBe('G9');
+    } finally {
+      ledger.close();
+    }
   });
 
   it('fails closed on invalid event or CLI JSON input', async () => {

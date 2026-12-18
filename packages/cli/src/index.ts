@@ -1,11 +1,24 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import type { ApexProfileName } from '@apex-ase/guard';
+import { openLedger, type ApexProfileName, type LaneId, type PhaseId } from '@apex-ase/guard';
 import {
   addTarget,
+  createSpec,
   detectWorkspace,
+  disableModule,
+  enableModule,
   installApex,
+  listModules,
+  lockCriteria,
   removeTarget,
+  routeRequest,
+  runApexEntrypoint,
+  runAudit,
+  runBuildStep,
   runDoctor,
+  runVerify,
+  sliceSpec,
   testSkillsStandalone,
   uninstallApex,
   updateApex,
@@ -13,29 +26,28 @@ import {
   type DoctorReport,
 } from '@apex-ase/installer';
 
-const UNIMPLEMENTED_COMMANDS = new Set([
-  'route',
-  'ledger',
-  'lock',
-  'verify',
-  'land',
-  'eval',
-  'trim',
-  'modules',
-]);
+const UNIMPLEMENTED_COMMANDS = new Set(['land', 'eval', 'trim']);
 
 function printUsage(): void {
   console.log(`APEX-ASE CLI
 
 Usage:
   apex init [--yes] [--dry-run] [--profile minimal|standard|full] [--harness <ids>] [--stack <ids>]
-  apex update
-  apex add <stack|harness|module> <name>
-  apex remove <stack|harness|module> <name>
-  apex uninstall
+  apex update | uninstall
+  apex add <stack|harness> <name> | apex remove <stack|harness> <name>
   apex doctor [--probe] [--json]
   apex vet <path> [--add] [--json]
-  apex test skills --standalone [--harness <id>]`);
+  apex test skills --standalone [--harness <id>]
+  apex run "<request>" [--lane Tn] [--reason <text>] [--until <phase>] [--resume <id>] [--dry-run] [--files <a,b>]
+  apex route "<request>" [--files <a,b>] [--lane Tn] [--reason <text>] [--out <path>]
+  apex spec "<request>" [--change <id>] [--lane Tn]
+  apex lock <spec-path> [--change <id>] [--lane Tn] [--approved-by <name>] [--signature <sig>]
+  apex slice <spec-path> [--change <id>] [--files <a,b>]
+  apex build [--change <id>] [--task <id>] [--record-red <cmd>]
+  apex audit [--change <id>] [--diff <file>] [--criteria <file>] [--out <file>]
+  apex verify [--fast] [--change <id>]
+  apex ledger render [--out <file>] | apex ledger status
+  apex modules [enable <name> [--experimental] [--evidence <file>] | disable <name> [--approved-by <n> --signature <s>]]`);
 }
 
 function formatDoctor(report: DoctorReport): string {
@@ -88,12 +100,49 @@ function parseFlagValue(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
+function collectPositionalArgs(args: string[], flagsWithValues: Set<string>): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (flagsWithValues.has(a)) {
+      i++;
+      continue;
+    }
+    if (a.startsWith('-')) continue;
+    out.push(a);
+  }
+  return out;
+}
+
+const VALUE_FLAGS = new Set([
+  '--cwd',
+  '--profile',
+  '--harness',
+  '--stack',
+  '--files',
+  '--lane',
+  '--reason',
+  '--until',
+  '--resume',
+  '--change',
+  '--task',
+  '--record-red',
+  '--diff',
+  '--criteria',
+  '--out',
+  '--approved-by',
+  '--signature',
+  '--evidence',
+]);
+
 export async function runCli(argv: string[]): Promise<number> {
-  const [cmd, ...rest] = argv;
-  if (!cmd || cmd === '--help' || cmd === '-h') {
+  const [rawCmd, ...rest] = argv;
+  if (!rawCmd || rawCmd === '--help' || rawCmd === '-h') {
     printUsage();
     return 0;
   }
+
+  const cmd = rawCmd === '/apex' ? 'run' : rawCmd;
 
   if (UNIMPLEMENTED_COMMANDS.has(cmd)) {
     console.error(`${cmd}: not implemented`);
@@ -101,6 +150,7 @@ export async function runCli(argv: string[]): Promise<number> {
   }
 
   const repoRoot = parseFlagValue(rest, '--cwd') ?? process.cwd();
+  const jsonOut = rest.includes('--json');
 
   if (cmd === 'init') {
     const yes = rest.includes('--yes') || rest.includes('-y');
@@ -108,8 +158,8 @@ export async function runCli(argv: string[]): Promise<number> {
     let profile = (parseFlagValue(rest, '--profile') as ApexProfileName | undefined) ?? 'minimal';
     const harnessArg = parseFlagValue(rest, '--harness');
     const stackArg = parseFlagValue(rest, '--stack');
-    let harnesses = harnessArg ? harnessArg.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
-    let stacks = stackArg ? stackArg.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    const harnesses = harnessArg ? harnessArg.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    const stacks = stackArg ? stackArg.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
     let genericCommands: { format?: string; typecheck?: string; lint?: string; testAll?: string; build?: string } | undefined;
 
     if (!yes && !dryRun && process.stdin.isTTY && process.stdout.isTTY) {
@@ -128,41 +178,24 @@ export async function runCli(argv: string[]): Promise<number> {
         if (detected.stacks.length === 1 && detected.stacks[0].id === 'generic' && !stacks) {
           const testCmd = (await rl.question('Generic stack test command (optional): ')).trim();
           const lintCmd = (await rl.question('Generic stack lint command (optional): ')).trim();
-          genericCommands = {
-            testAll: testCmd || undefined,
-            lint: lintCmd || undefined,
-          };
+          genericCommands = { testAll: testCmd || undefined, lint: lintCmd || undefined };
         }
       } finally {
         rl.close();
       }
     }
 
-    const res = await installApex({
-      repoRoot,
-      profile,
-      yes: true,
-      dryRun,
-      harnesses,
-      stacks,
-      genericCommands,
-    });
-
+    const res = await installApex({ repoRoot, profile, yes: true, dryRun, harnesses, stacks, genericCommands });
     if (dryRun) {
       console.log(`Dry run (profile=${res.profile}):`);
-      for (const d of res.diffs) {
-        console.log(`  [${d.status}] ${d.path}`);
-      }
+      for (const d of res.diffs) console.log(`  [${d.status}] ${d.path}`);
       return 0;
     }
-
     const changed = res.diffs.filter((d) => d.status !== 'unchanged');
     console.log(
       `APEX-ASE initialized (profile=${res.profile}, ${changed.length} file(s) changed, ${res.diffs.length - changed.length} unchanged, ${res.durationMs}ms).`,
     );
-    if (res.doctor) {
-      console.log('\n' + formatDoctor(res.doctor));
-    }
+    if (res.doctor) console.log('\n' + formatDoctor(res.doctor));
     console.log('\nBranch protection tip: require GitHub status check "apex-guard" on main and restrict apex:Tn labels to maintainers.');
     return 0;
   }
@@ -174,32 +207,18 @@ export async function runCli(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (cmd === 'add') {
-    const [kind, name] = rest;
+  if (cmd === 'add' || cmd === 'remove') {
+    const pos = collectPositionalArgs(rest, VALUE_FLAGS);
+    const [kind, name] = pos;
     if ((kind !== 'stack' && kind !== 'harness' && kind !== 'module') || !name) {
-      console.error('Usage: apex add <stack|harness|module> <name>');
+      console.error(`Usage: apex ${cmd} <stack|harness|module> <name>`);
       return 1;
     }
     if (kind === 'module') {
-      console.error('add module: not implemented');
+      console.error(`${cmd} module: use 'apex modules enable|disable ${name}'`);
       return 1;
     }
-    const res = await addTarget(repoRoot, kind, name);
-    console.log(res.message);
-    return res.ok ? 0 : 1;
-  }
-
-  if (cmd === 'remove') {
-    const [kind, name] = rest;
-    if ((kind !== 'stack' && kind !== 'harness' && kind !== 'module') || !name) {
-      console.error('Usage: apex remove <stack|harness|module> <name>');
-      return 1;
-    }
-    if (kind === 'module') {
-      console.error('remove module: not implemented');
-      return 1;
-    }
-    const res = await removeTarget(repoRoot, kind, name);
+    const res = cmd === 'add' ? await addTarget(repoRoot, kind, name) : await removeTarget(repoRoot, kind, name);
     console.log(res.message);
     return res.ok ? 0 : 1;
   }
@@ -212,33 +231,24 @@ export async function runCli(argv: string[]): Promise<number> {
 
   if (cmd === 'doctor') {
     const probe = rest.includes('--probe');
-    const json = rest.includes('--json');
     const report = await runDoctor(repoRoot, { probe });
-    if (json) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log(formatDoctor(report));
-    }
+    console.log(jsonOut ? JSON.stringify(report, null, 2) : formatDoctor(report));
     return report.ok ? 0 : 1;
   }
 
   if (cmd === 'vet') {
-    const target = rest.find((a) => !a.startsWith('-'));
+    const pos = collectPositionalArgs(rest, VALUE_FLAGS);
+    const target = pos[0];
     if (!target) {
       console.error('Usage: apex vet <path> [--add] [--json]');
       return 1;
     }
-    const add = rest.includes('--add');
-    const json = rest.includes('--json');
     try {
-      const report = vetSkill(target, repoRoot, { add });
-      if (json) {
-        console.log(JSON.stringify(report, null, 2));
-      } else {
+      const report = vetSkill(target, repoRoot, { add: rest.includes('--add') });
+      if (jsonOut) console.log(JSON.stringify(report, null, 2));
+      else {
         console.log(`Vet ${report.ok ? 'PASS' : 'FAIL'}: ${report.skillName} (${report.findings.length} finding(s))`);
-        for (const f of report.findings) {
-          console.log(`  - [${f.severity}:${f.rule}] ${f.message}`);
-        }
+        for (const f of report.findings) console.log(`  - [${f.severity}:${f.rule}] ${f.message}`);
       }
       return report.ok ? 0 : 1;
     } catch (err) {
@@ -248,10 +258,8 @@ export async function runCli(argv: string[]): Promise<number> {
   }
 
   if (cmd === 'test') {
-    const [sub] = rest;
-    if (sub === 'skills' && rest.includes('--standalone')) {
-      const harness = parseFlagValue(rest, '--harness');
-      const summary = await testSkillsStandalone({ harness });
+    if (rest[0] === 'skills' && rest.includes('--standalone')) {
+      const summary = await testSkillsStandalone({ harness: parseFlagValue(rest, '--harness') });
       for (const r of summary.results) {
         console.log(
           `[${r.ok && r.standaloneVerified ? 'PASS' : 'FAIL'}] ${r.name} (standalone=${r.standaloneVerified})${r.errors.length ? ': ' + r.errors.join('; ') : ''}`,
@@ -261,6 +269,210 @@ export async function runCli(argv: string[]): Promise<number> {
     }
     console.error('test: not implemented for this target');
     return 1;
+  }
+
+  if (cmd === 'route') {
+    const pos = collectPositionalArgs(rest, VALUE_FLAGS);
+    const request = pos.join(' ');
+    if (!request) {
+      console.error('Usage: apex route "<request>" [--files a,b] [--lane Tn] [--reason text]');
+      return 1;
+    }
+    try {
+      const filesArg = parseFlagValue(rest, '--files');
+      const decision = routeRequest(repoRoot, request, {
+        files: filesArg ? filesArg.split(',').map((s) => s.trim()).filter(Boolean) : [],
+        laneOverride: parseFlagValue(rest, '--lane') as LaneId | undefined,
+        reason: parseFlagValue(rest, '--reason'),
+        outPath: parseFlagValue(rest, '--out'),
+      });
+      console.log(JSON.stringify(decision, null, 2));
+      return 0;
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
+  }
+
+  if (cmd === 'spec') {
+    const pos = collectPositionalArgs(rest, VALUE_FLAGS);
+    const request = pos.join(' ');
+    if (!request) {
+      console.error('Usage: apex spec "<request>" [--change <id>] [--lane Tn]');
+      return 1;
+    }
+    const out = createSpec(repoRoot, request, {
+      changeId: parseFlagValue(rest, '--change'),
+      lane: parseFlagValue(rest, '--lane') as LaneId | undefined,
+    });
+    console.log(jsonOut ? JSON.stringify(out, null, 2) : `Created spec ${out.changeId}: ${out.files.join(', ')}`);
+    return 0;
+  }
+
+  if (cmd === 'lock') {
+    const pos = collectPositionalArgs(rest, VALUE_FLAGS);
+    const target = pos[0];
+    if (!target) {
+      console.error('Usage: apex lock <spec-path-or-change-dir> [--change <id>] [--lane Tn]');
+      return 1;
+    }
+    try {
+      const res = lockCriteria(repoRoot, target, {
+        changeId: parseFlagValue(rest, '--change'),
+        lane: parseFlagValue(rest, '--lane') as LaneId | undefined,
+        approvedBy: parseFlagValue(rest, '--approved-by'),
+        signature: parseFlagValue(rest, '--signature'),
+      });
+      console.log(jsonOut ? JSON.stringify(res, null, 2) : `Locked ${res.lockedCount} criteria into ${res.lockFile}`);
+      return 0;
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
+  }
+
+  if (cmd === 'slice') {
+    const pos = collectPositionalArgs(rest, VALUE_FLAGS);
+    const target = pos[0];
+    if (!target) {
+      console.error('Usage: apex slice <spec-path-or-change-dir> [--change <id>] [--files a,b]');
+      return 1;
+    }
+    const filesArg = parseFlagValue(rest, '--files');
+    const out = sliceSpec(repoRoot, target, {
+      changeId: parseFlagValue(rest, '--change'),
+      files: filesArg ? filesArg.split(',').map((s) => s.trim()).filter(Boolean) : [],
+    });
+    console.log(jsonOut ? JSON.stringify(out, null, 2) : `Sliced ${out.tasks.length} task(s) -> ${out.outFile}`);
+    return 0;
+  }
+
+  if (cmd === 'build') {
+    try {
+      const res = runBuildStep(repoRoot, {
+        changeId: parseFlagValue(rest, '--change'),
+        taskId: parseFlagValue(rest, '--task'),
+        recordRedCmd: parseFlagValue(rest, '--record-red'),
+      });
+      console.log(jsonOut ? JSON.stringify(res, null, 2) : `Build state recorded (recordedRed=${res.recordedRed}) -> ${res.evidenceOut}`);
+      return 0;
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
+  }
+
+  if (cmd === 'audit') {
+    const res = await runAudit(repoRoot, {
+      changeId: parseFlagValue(rest, '--change'),
+      diffPath: parseFlagValue(rest, '--diff'),
+      criteriaPath: parseFlagValue(rest, '--criteria'),
+      outPath: parseFlagValue(rest, '--out'),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return res.verdict === 'pass' ? 0 : 1;
+  }
+
+  if (cmd === 'verify') {
+    try {
+      const res = runVerify(repoRoot, {
+        fast: rest.includes('--fast'),
+        changeId: parseFlagValue(rest, '--change'),
+      });
+      console.log(jsonOut ? JSON.stringify(res, null, 2) : `Verify ${res.ok ? 'PASS' : 'FAIL'} (${res.executed.length} check(s))`);
+      return res.ok ? 0 : 1;
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
+  }
+
+  if (cmd === 'ledger') {
+    const sub = rest[0] ?? 'status';
+    const ledger = openLedger(repoRoot);
+    try {
+      if (sub === 'render') {
+        const md = ledger.renderMarkdown();
+        const out = parseFlagValue(rest, '--out');
+        if (out) writeFileSync(join(repoRoot, out), md, 'utf8');
+        else console.log(md);
+        return 0;
+      }
+      if (sub === 'status') {
+        console.log(JSON.stringify({ changes: ledger.listChanges(), tasks: ledger.listTasks() }, null, 2));
+        return 0;
+      }
+      console.error(`Unknown ledger subcommand: ${sub}`);
+      return 1;
+    } finally {
+      ledger.close();
+    }
+  }
+
+  if (cmd === 'modules') {
+    const pos = collectPositionalArgs(rest, VALUE_FLAGS);
+    const [sub, target] = pos;
+    try {
+      if (!sub || sub === 'list') {
+        const status = listModules(repoRoot);
+        if (jsonOut) console.log(JSON.stringify(status, null, 2));
+        else {
+          console.log(`Core: guard=[${status.core.guard.join(',')}], githooks=${status.core.githooks}, ci=${status.core.ci}`);
+          for (const m of status.modules) {
+            console.log(`  - ${m.name}: ${m.state}${m.evidence ? ` (evidence=${m.evidence})` : ''}`);
+          }
+        }
+        return 0;
+      }
+      if (sub === 'enable' && target) {
+        const res = enableModule(repoRoot, target, {
+          experimental: rest.includes('--experimental'),
+          evidence: parseFlagValue(rest, '--evidence'),
+        });
+        console.log(`Module '${res.name}' enabled (${res.evidence ?? 'experimental'}).`);
+        return 0;
+      }
+      if (sub === 'disable' && target) {
+        const res = disableModule(repoRoot, target, {
+          approvedBy: parseFlagValue(rest, '--approved-by'),
+          signature: parseFlagValue(rest, '--signature'),
+          reason: parseFlagValue(rest, '--reason'),
+        });
+        console.log(`Disabled '${res.target}'.`);
+        return 0;
+      }
+      console.error('Usage: apex modules [list | enable <name> [--experimental] | disable <name>]');
+      return 1;
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
+  }
+
+  if (cmd === 'run') {
+    const pos = collectPositionalArgs(rest, VALUE_FLAGS);
+    const request = pos.join(' ');
+    const resumeId = parseFlagValue(rest, '--resume');
+    if (!request && !resumeId) {
+      console.error('Usage: apex run "<request>" [--lane Tn] [--reason text] [--until phase] [--resume id] [--dry-run]');
+      return 1;
+    }
+    try {
+      const filesArg = parseFlagValue(rest, '--files');
+      const plan = runApexEntrypoint(repoRoot, request || `Resume ${resumeId}`, {
+        lane: parseFlagValue(rest, '--lane') as LaneId | undefined,
+        reason: parseFlagValue(rest, '--reason'),
+        until: parseFlagValue(rest, '--until') as PhaseId | undefined,
+        resume: resumeId,
+        dryRun: rest.includes('--dry-run'),
+        files: filesArg ? filesArg.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+      });
+      console.log(JSON.stringify(plan, null, 2));
+      return 0;
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
   }
 
   console.error(`Unknown command: ${cmd}`);

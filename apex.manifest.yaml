@@ -5,6 +5,24 @@ skills:
   - name: "apex"
     layer: "L0"
     standalone: false
+  - name: "apex-route"
+    layer: "L0"
+    standalone: true
+  - name: "apex-spec"
+    layer: "L3"
+    standalone: true
+  - name: "apex-lock"
+    layer: "L4"
+    standalone: true
+  - name: "apex-slice"
+    layer: "L3-L5"
+    standalone: true
+  - name: "apex-build"
+    layer: "L4"
+    standalone: true
+  - name: "apex-audit"
+    layer: "L4"
+    standalone: true
   - name: "apex-doctor"
     layer: "all"
     standalone: true
@@ -31,5 +49,5 @@ profiles:
     ciGates: true
 guard:
   rules: ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"]
-  m0ActiveRules: ["G1", "G2", "G3", "G5", "G6"]
+  m0ActiveRules: ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G9"]
   tierALatencyTargetMsP95: 150

@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import type { GuardDecision, GuardEvent, GuardEventType } from './contracts.js';
-import { evaluateGuardEvent } from './engine.js';
-import { discoverAdapterById } from './plugin-loader.js';
+import { evaluateGuardEventAsync } from './engine.js';
+import { discoverAdapterById, discoverPlugins } from './plugin-loader.js';
 
 function readStdinText(): string {
   try {
@@ -144,7 +144,8 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
       try {
         const guardEvent = adapter.toGuardEvent(rawPayload, eventHint, cwd);
         resolvedEventType = guardEvent.event;
-        decision = evaluateGuardEvent(guardEvent);
+        const { stacks } = await discoverPlugins(cwd);
+        decision = await evaluateGuardEventAsync(guardEvent, { stacks });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         decision = {
@@ -198,7 +199,8 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
         diff,
         cwd,
       };
-      const decision = evaluateGuardEvent(ev, { checkTestIntegrity: true });
+      const { stacks } = await discoverPlugins(cwd);
+      const decision = await evaluateGuardEventAsync(ev, { checkTestIntegrity: true, stacks });
       if (decision.action === 'block') {
         return {
           exitCode: 2,
@@ -230,7 +232,7 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
   try {
     const rawText = stdinOverride !== undefined ? stdinOverride : readStdinText();
     const parsed = JSON.parse(rawText) as unknown;
-    const decision = evaluateGuardEvent(parsed);
+    const decision = await evaluateGuardEventAsync(parsed);
     return {
       exitCode: decision.action === 'block' ? 2 : 0,
       stdout: JSON.stringify(decision),

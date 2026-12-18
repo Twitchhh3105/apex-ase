@@ -6,6 +6,8 @@ import { parse as parseYaml } from 'yaml';
 import { runDoctor } from './doctor.js';
 import { installApex, resolveKitRoot } from './installer.js';
 import { vetSkill } from './vet.js';
+import { routeRequest } from './workflows/router.js';
+import { createSpec, lockCriteria, runAudit, runBuildStep, sliceSpec } from './workflows/pipeline.js';
 
 export interface SkillContractCheck {
   name: string;
@@ -162,25 +164,95 @@ export async function testSkillsStandalone(options: {
         }
       }
 
-      // Standalone execution verification for M0 standalone skills
+      // Standalone execution verification in fresh guard-only repo (no ledger)
       let standaloneVerified = !contract.standalone;
       if (contract.standalone && errors.length === 0) {
-        if (entry.name === 'apex-doctor') {
-          const report = await runDoctor(tempRepo, { probe: true, kitRoot });
-          const expectedOut = join(tempRepo, contract.outputs?.[0]?.path ?? '.apex/state/enforcement.json');
-          if (!existsSync(expectedOut) || !report.tierB.active) {
-            errors.push(`Standalone execution failed to produce valid ${contract.outputs?.[0]?.path}`);
-          } else {
-            standaloneVerified = true;
+        const skillRepo = mkdtempSync(join(tmpdir(), `apex-sa-${entry.name}-`));
+        try {
+          execFileSync('git', ['init', '-b', 'main'], { cwd: skillRepo, stdio: 'ignore' });
+          writeFileSync(join(skillRepo, 'package.json'), JSON.stringify({ name: 'sa-demo', version: '1.0.0' }), 'utf8');
+          await installApex({
+            repoRoot: skillRepo,
+            profile: 'minimal',
+            harnesses: options.harness && options.harness !== 'mock' ? [options.harness] : ['claude-code', 'antigravity'],
+            kitRoot,
+            yes: true,
+            runProbe: false,
+          });
+
+          if (entry.name === 'apex-doctor') {
+            const report = await runDoctor(skillRepo, { probe: true, kitRoot });
+            const expectedOut = join(skillRepo, contract.outputs?.[0]?.path ?? '.apex/state/enforcement.json');
+            if (!existsSync(expectedOut) || !report.tierB.active) {
+              errors.push(`Standalone execution failed to produce valid ${contract.outputs?.[0]?.path}`);
+            } else {
+              standaloneVerified = true;
+            }
+          } else if (entry.name === 'apex-vet') {
+            const report = vetSkill(resolve(sampleThirdPartySkill), skillRepo, { add: false });
+            const expectedOut = join(skillRepo, contract.outputs?.[0]?.path ?? '.apex/state/vet-report.json');
+            if (!existsSync(expectedOut) || !report.ok) {
+              errors.push(`Standalone execution failed to produce valid ${contract.outputs?.[0]?.path}`);
+            } else {
+              standaloneVerified = true;
+            }
+          } else if (entry.name === 'apex-route') {
+            const decision = routeRequest(skillRepo, 'Add email validation helper', { files: ['src/email.ts'] });
+            const expectedOut = join(skillRepo, '.apex', 'state', 'route.json');
+            if (!existsSync(expectedOut) || !decision.lane) {
+              errors.push('Standalone apex-route failed to produce .apex/state/route.json');
+            } else {
+              standaloneVerified = true;
+            }
+          } else if (entry.name === 'apex-spec') {
+            const spec = createSpec(skillRepo, 'Add input validator');
+            const deltaPath = join(skillRepo, spec.dir, 'delta.md');
+            if (!existsSync(deltaPath) || spec.requirements.length === 0) {
+              errors.push('Standalone apex-spec failed to produce delta.md');
+            } else {
+              standaloneVerified = true;
+            }
+          } else if (entry.name === 'apex-lock') {
+            mkdirSync(join(skillRepo, 'specs'), { recursive: true });
+            writeFileSync(join(skillRepo, 'specs', 'delta.md'), '- **@REQ-001**: Validate token\n', 'utf8');
+            const res = lockCriteria(skillRepo, 'specs/delta.md', { lane: 'T1' });
+            const lockData = JSON.parse(readFileSync(join(skillRepo, '.apex', 'criteria.lock'), 'utf8')) as { criteria?: unknown[] };
+            if (res.lockedCount < 1 || !Array.isArray(lockData.criteria) || lockData.criteria.length < 1) {
+              errors.push('Standalone apex-lock failed to lock @REQ-001 into .apex/criteria.lock');
+            } else {
+              standaloneVerified = true;
+            }
+          } else if (entry.name === 'apex-slice') {
+            mkdirSync(join(skillRepo, 'specs'), { recursive: true });
+            writeFileSync(join(skillRepo, 'specs', 'tasks.md'), '- [ ] **T-1**: Add unit test\n- [ ] **T-2**: Implement\n', 'utf8');
+            const res = sliceSpec(skillRepo, 'specs/tasks.md', { files: ['src/a.ts'] });
+            if (!existsSync(join(skillRepo, res.outFile)) || res.tasks.length < 2) {
+              errors.push('Standalone apex-slice failed to emit slices.json');
+            } else {
+              standaloneVerified = true;
+            }
+          } else if (entry.name === 'apex-build') {
+            const res = runBuildStep(skillRepo, { recordRedCmd: 'simulate-red' });
+            if (!existsSync(join(skillRepo, res.evidenceOut)) || !res.recordedRed) {
+              errors.push('Standalone apex-build failed to record build-evidence.json');
+            } else {
+              standaloneVerified = true;
+            }
+          } else if (entry.name === 'apex-audit') {
+            writeFileSync(
+              join(skillRepo, 'sample.diff'),
+              'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-export const a = 1;\n+export const a = 2;\n',
+              'utf8',
+            );
+            const res = await runAudit(skillRepo, { diffPath: 'sample.diff' });
+            if (!existsSync(join(skillRepo, res.outFile)) || res.verdict !== 'pass') {
+              errors.push('Standalone apex-audit failed to produce valid audit.json');
+            } else {
+              standaloneVerified = true;
+            }
           }
-        } else if (entry.name === 'apex-vet') {
-          const report = vetSkill(resolve(sampleThirdPartySkill), tempRepo, { add: false });
-          const expectedOut = join(tempRepo, contract.outputs?.[0]?.path ?? '.apex/state/vet-report.json');
-          if (!existsSync(expectedOut) || !report.ok) {
-            errors.push(`Standalone execution failed to produce valid ${contract.outputs?.[0]?.path}`);
-          } else {
-            standaloneVerified = true;
-          }
+        } finally {
+          rmSync(skillRepo, { recursive: true, force: true });
         }
       }
 

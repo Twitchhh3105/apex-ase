@@ -187,3 +187,130 @@ export interface ApexPluginModule {
   adapter?: HarnessAdapter;
   stack?: StackPack;
 }
+
+export type PhaseId =
+  | 'routed'
+  | 'clarified'
+  | 'specified'
+  | 'locked'
+  | 'sliced'
+  | 'building'
+  | 'audited'
+  | 'verified'
+  | 'landed';
+
+export type EvidenceStatus = 'fail' | 'pass';
+export type EvidenceActorRole = 'builder' | 'auditor' | 'verify';
+
+export interface ChangeRecord {
+  id: string;
+  lane: LaneId;
+  phase: PhaseId;
+  route_json: string;
+  harness: string;
+  surface: string;
+  enforcement_level: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface TaskRecord {
+  id: string;
+  change_id: string;
+  title: string;
+  status: string;
+  owner_role: string;
+  attempts: number;
+  worktree: string | null;
+}
+
+export interface DepRecord {
+  task_id: string;
+  blocks_task_id: string;
+}
+
+export interface ClaimRecord {
+  task_id: string;
+  kind: 'path' | 'symbol' | 'contract';
+  target: string;
+  mode: string;
+  released_at: string | null;
+}
+
+export interface EvidenceRecord {
+  id?: number;
+  task_id: string;
+  criterion_id: string;
+  status: EvidenceStatus;
+  command: string;
+  exit_code: number;
+  log_path: string | null;
+  audit_run_id: string | null;
+  recorded_by?: string;
+  created_at?: string;
+}
+
+export interface CriteriaChangeRecord {
+  id: string;
+  req_id: string;
+  before_hash: string;
+  after_hash: string;
+  reason: string;
+  approved_by: string;
+  signature: string;
+  created_at?: string;
+}
+
+export interface RunRecord {
+  id: string;
+  task_id: string;
+  role: string;
+  harness: string;
+  model: string;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  duration_ms: number;
+  outcome: string;
+  error_signature: string | null;
+  created_at?: string;
+}
+
+export interface MemoryRecord {
+  id: string;
+  text: string;
+  trigger_glob: string;
+  helpful: number;
+  harmful: number;
+  promoted_to: string | null;
+}
+
+export interface LedgerBackend {
+  withTransaction<T>(fn: () => T): T;
+  getJournalMode(): string;
+  createChange(change: ChangeRecord): ChangeRecord;
+  getChange(id: string): ChangeRecord | null;
+  listChanges(): ChangeRecord[];
+  updateChangePhase(id: string, phase: PhaseId): void;
+  updateChangeLane(id: string, lane: LaneId, routeJson?: string): void;
+  createTask(task: TaskRecord): TaskRecord;
+  listTasks(changeId?: string): TaskRecord[];
+  updateTaskStatus(taskId: string, status: string, attempts?: number): void;
+  addDep(dep: DepRecord): void;
+  addClaim(claim: ClaimRecord): void;
+  releaseClaim(taskId: string, target: string): void;
+  listClaims(taskId?: string): ClaimRecord[];
+  recordEvidence(evidence: EvidenceRecord, actorRole: EvidenceActorRole): EvidenceRecord;
+  listEvidence(taskId?: string): EvidenceRecord[];
+  listEvidenceForChange(changeId: string): EvidenceRecord[];
+  hasRedTestEvidence(changeId: string, taskId?: string): boolean;
+  recordCriteriaChange(change: CriteriaChangeRecord): void;
+  listCriteriaChanges(): CriteriaChangeRecord[];
+  hasApprovedCriteriaChange(reqIdOrPath: string): boolean;
+  recordRun(run: RunRecord): void;
+  listRuns(taskId?: string): RunRecord[];
+  addMemory(entry: MemoryRecord): void;
+  listMemory(): MemoryRecord[];
+  renderMarkdown(): string;
+  close(): void;
+}

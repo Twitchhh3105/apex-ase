@@ -1,0 +1,15 @@
+name: apex-slice
+layer: L3-L5
+standalone: true
+inputs:
+  - name: specPath
+    required: true
+    fallback: Read tasks from a user-provided Markdown list or latest changes/<id>/tasks.md.
+outputs:
+  - path: .apex/state/slices.json
+    format: json
+    description: Structured vertical slice list with path/symbol claims (or changes/<id>/slices.json).
+fallbacks:
+  noLedger: Emit slices.json to disk without inserting ledger tasks or claims.
+  noLsp: Use file-path claims when symbol extraction or LSP is unavailable.
+  noSecondHarness: Single-context slicing works without parallel workers.
