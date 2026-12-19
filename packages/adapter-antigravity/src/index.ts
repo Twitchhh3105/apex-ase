@@ -395,11 +395,11 @@ export function createAntigravityAdapter(deps: {
         surface,
         hookWired,
         canaryBlocked,
-        // Per Section 3, IDE & Desktop 2.0 PreToolUse execution has reported surface gaps and cannot be assumed verified by handler stdin probe alone.
+        // Live IDE and desktop PreToolUse execution has reported surface gaps and cannot be assumed verified by handler stdin probe alone.
         liveEnforcement: !hookWired ? 'absent' : 'unverified',
         latencyMs,
         notes: idePresent
-          ? `Antigravity ${surface} detected; hook handler canary verified locally, but live ${surface} PreToolUse firing is unverified (Tier B+C active).`
+          ? `Antigravity ${surface} detected; hook handler canary verified locally, but live ${surface} PreToolUse firing is unverified (Git and CI layers active).`
           : `Antigravity ${surface} runtime not detected locally; hook handler canary ${canaryBlocked ? 'verified' : 'not wired'}.`,
       };
     },

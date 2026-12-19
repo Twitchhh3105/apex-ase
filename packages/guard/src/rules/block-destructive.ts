@@ -93,7 +93,7 @@ function checkGitCommand(cmd: SimpleCommand): string | null {
       return 'Overriding git core.hooksPath via -c is forbidden (hook bypass attempt).';
     }
     if (a === '--no-verify') {
-      return 'git --no-verify is forbidden (Tier B git hook bypass attempt).';
+      return 'git --no-verify is forbidden (git hook bypass attempt).';
     }
   }
 
@@ -104,7 +104,7 @@ function checkGitCommand(cmd: SimpleCommand): string | null {
 
   if (sub === 'commit') {
     if (rest.includes('--no-verify') || rest.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a))) {
-      return 'git commit --no-verify / -n is forbidden (Tier B hook bypass attempt).';
+      return 'git commit --no-verify / -n is forbidden (git hook bypass attempt).';
     }
   }
 
@@ -211,11 +211,11 @@ function extractAddedSqlFromDiff(diff: string): string {
   return addedSqlLines.join('\n');
 }
 
-export function checkG1Destructive(event: GuardEvent): GuardDecision | null {
+export function checkBlockDestructive(event: GuardEvent): GuardDecision | null {
   const cmdText = getCommandText(event);
 
-  // Check SQL DROP/TRUNCATE in non-T3 lanes across command text, SQL writes, or .sql diff lines
-  if (event.lane !== 'T3') {
+  // Check SQL DROP/TRUNCATE outside critical lane across command text, SQL writes, or .sql diff lines
+  if (event.lane !== 'critical') {
     const contentCandidates: string[] = [];
     if (cmdText) contentCandidates.push(cmdText);
     if (typeof event.args.query === 'string') contentCandidates.push(event.args.query);
@@ -236,8 +236,8 @@ export function checkG1Destructive(event: GuardEvent): GuardDecision | null {
       if (SQL_DESTRUCTIVE_RE.test(candidate)) {
         return {
           action: 'block',
-          rule: 'G1',
-          reason: 'Destructive SQL (DROP/TRUNCATE) is blocked outside lane T3.',
+          rule: 'block-destructive',
+          reason: 'Destructive SQL (DROP/TRUNCATE) is blocked outside the critical lane.',
         };
       }
     }
@@ -249,14 +249,14 @@ export function checkG1Destructive(event: GuardEvent): GuardDecision | null {
   if (parsed.unterminatedQuote) {
     return {
       action: 'block',
-      rule: 'G1',
+      rule: 'block-destructive',
       reason: 'Fail-closed: unterminated shell quote or substitution detected.',
     };
   }
 
   const pipeErr = checkRemoteShellPipe(parsed.pipelines);
   if (pipeErr) {
-    return { action: 'block', rule: 'G1', reason: pipeErr };
+    return { action: 'block', rule: 'block-destructive', reason: pipeErr };
   }
 
   for (const cmd of parsed.commands) {
@@ -266,7 +266,7 @@ export function checkG1Destructive(event: GuardEvent): GuardDecision | null {
       checkHookDirTampering(cmd) ??
       checkProcessSubstitutionShell(cmd);
     if (err) {
-      return { action: 'block', rule: 'G1', reason: err };
+      return { action: 'block', rule: 'block-destructive', reason: err };
     }
   }
 

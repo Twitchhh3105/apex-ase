@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { GuardDecision, GuardEvent, TestWeakeningPatterns } from '../contracts.js';
 import { defaultLedgerPath, openLedger } from '../ledger.js';
-import { extractTargetPaths } from './g2-protected-paths.js';
+import { extractTargetPaths } from './protect-config.js';
 
 const DEFAULT_TEST_FILE_RE = /(?:^|\/)(?:__tests__\/.*|tests?\/.*|.*\.(?:test|spec)\.[jt]sx?|test_.*\.py|.*_test\.py)$/i;
 const DEFAULT_TEST_CONFIG_RE = /(?:^|\/)(?:vitest\.config\.[^/]+|jest\.config\.[^/]+|pytest\.ini|setup\.cfg)$/i;
@@ -36,7 +36,7 @@ const DEFAULT_SKIP_PATTERNS: RegExp[] = [
 ];
 
 const TRIVIAL_ASSERT_RE = /\bexpect\s*\(\s*true\s*\)\s*\.toBe\s*\(\s*true\s*\)|\bassert\s+True\b/;
-const SPEC_REQUIREMENT_RE = /@REQ-[A-Za-z0-9_-]+|^\s*(?:#+\s*)?Scenario:/;
+const SPEC_REQUIREMENT_RE = /@req:[a-z0-9-]+|^\s*(?:#+\s*)?Scenario:/;
 
 function isTestFile(filePath: string, patterns?: TestWeakeningPatterns): boolean {
   const norm = filePath.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -92,7 +92,7 @@ function hasApprovedLedgerCriteria(cwd: string, candidateId: string): { approved
   }
 }
 
-export function checkG4TestIntegrity(
+export function checkTestIntegrity(
   event: GuardEvent,
   patterns?: TestWeakeningPatterns,
 ): GuardDecision | null {
@@ -101,7 +101,7 @@ export function checkG4TestIntegrity(
   const assertRes = patterns?.assertPatterns?.length ? patterns.assertPatterns : DEFAULT_ASSERT_PATTERNS;
   const skipRes = patterns?.skipPatterns?.length ? patterns.skipPatterns : DEFAULT_SKIP_PATTERNS;
 
-  // 1. Pre-tool direct edit/write inspection (Tier A)
+  // Direct pre-tool edit/write inspection (tool layer)
   if (event.event === 'pre_tool' && WRITE_OR_EDIT_TOOLS.has(event.tool)) {
     const paths = extractTargetPaths(event);
     const newText =
@@ -120,21 +120,21 @@ export function checkG4TestIntegrity(
       const norm = target.replace(/\\/g, '/').replace(/^\.\//, '');
       const ledgerCheck = hasApprovedLedgerCriteria(event.cwd, norm);
       if (ledgerCheck.error) {
-        return { action: 'block', rule: 'G4', reason: ledgerCheck.error };
+        return { action: 'block', rule: 'test-integrity', reason: ledgerCheck.error };
       }
       if (ledgerCheck.approved) continue;
 
       if (isTestConfig(norm, patterns)) {
         return {
           action: 'block',
-          rule: 'G4',
+          rule: 'test-integrity',
           reason: `Unapproved test configuration change in ${norm}.`,
         };
       }
       if (isFixtureOrSnapshot(norm, patterns)) {
         return {
           action: 'block',
-          rule: 'G4',
+          rule: 'test-integrity',
           reason: `Unapproved fixture or snapshot modification in ${norm}.`,
         };
       }
@@ -144,7 +144,7 @@ export function checkG4TestIntegrity(
         if (oldReqs > newReqs) {
           return {
             action: 'block',
-            rule: 'G4',
+            rule: 'test-integrity',
             reason: `Spec requirement loosening detected in ${norm} without approved criteria transaction.`,
           };
         }
@@ -154,7 +154,7 @@ export function checkG4TestIntegrity(
           if (matchesAny(line, skipRes)) {
             return {
               action: 'block',
-              rule: 'G4',
+              rule: 'test-integrity',
               reason: `Test weakening detected: skip/only marker in ${norm}.`,
             };
           }
@@ -165,7 +165,7 @@ export function checkG4TestIntegrity(
           if (oldAsserts > newAsserts || (oldAsserts > 0 && TRIVIAL_ASSERT_RE.test(newText) && !TRIVIAL_ASSERT_RE.test(oldText))) {
             return {
               action: 'block',
-              rule: 'G4',
+              rule: 'test-integrity',
               reason: `Test weakening detected: assertion count reduced or trivialized in ${norm}.`,
             };
           }
@@ -174,11 +174,11 @@ export function checkG4TestIntegrity(
     }
   }
 
-  // 2. Unified diff inspection (Tier B --staged and Tier C --ci)
+  // Unified diff inspection (git and ci layers)
   if (event.diff !== undefined && typeof event.diff !== 'string') {
     return {
       action: 'block',
-      rule: 'G4',
+      rule: 'test-integrity',
       reason: 'Fail-closed: event.diff must be a unified diff string.',
     };
   }
@@ -188,7 +188,7 @@ export function checkG4TestIntegrity(
   if (fileSections.length === 0 || !/^diff --git /m.test(event.diff)) {
     return {
       action: 'block',
-      rule: 'G4',
+      rule: 'test-integrity',
       reason: 'Fail-closed: non-empty diff does not match unified git diff format.',
     };
   }
@@ -202,14 +202,14 @@ export function checkG4TestIntegrity(
 
     const ledgerCheck = hasApprovedLedgerCriteria(event.cwd, filePath);
     if (ledgerCheck.error) {
-      return { action: 'block', rule: 'G4', reason: ledgerCheck.error };
+      return { action: 'block', rule: 'test-integrity', reason: ledgerCheck.error };
     }
     if (ledgerCheck.approved) continue;
 
     if (isTestConfig(filePath, patterns)) {
       return {
         action: 'block',
-        rule: 'G4',
+        rule: 'test-integrity',
         reason: `Unapproved test configuration change in ${filePath}.`,
       };
     }
@@ -217,7 +217,7 @@ export function checkG4TestIntegrity(
     if (isFixtureOrSnapshot(filePath, patterns)) {
       return {
         action: 'block',
-        rule: 'G4',
+        rule: 'test-integrity',
         reason: `Unapproved fixture or snapshot modification in ${filePath}.`,
       };
     }
@@ -233,7 +233,7 @@ export function checkG4TestIntegrity(
       if (removedReqs > addedReqs) {
         return {
           action: 'block',
-          rule: 'G4',
+          rule: 'test-integrity',
           reason: `Spec requirement loosening detected in ${filePath} without approved criteria transaction.`,
         };
       }
@@ -251,7 +251,7 @@ export function checkG4TestIntegrity(
         if (matchesAny(body, skipRes)) {
           return {
             action: 'block',
-            rule: 'G4',
+            rule: 'test-integrity',
             reason: `Test weakening detected: added skip/only marker in ${filePath}.`,
           };
         }
@@ -266,7 +266,7 @@ export function checkG4TestIntegrity(
     if (deletedAsserts > addedAsserts || (deletedAsserts > 0 && addedTrivial)) {
       return {
         action: 'block',
-        rule: 'G4',
+        rule: 'test-integrity',
         reason: `Test weakening detected: removed ${deletedAsserts} assertion(s) with ${addedAsserts} replacement(s) in ${filePath}.`,
       };
     }

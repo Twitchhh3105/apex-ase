@@ -122,7 +122,7 @@ export function isProtectedPath(filePath: string, cwd: string): boolean {
   return matchesProtected(normalizePath(filePath, cwd), lockedTests) !== null;
 }
 
-export function checkG2ProtectedPaths(event: GuardEvent): GuardDecision | null {
+export function checkProtectConfig(event: GuardEvent): GuardDecision | null {
   // Read-only tools are allowed on non-secret protected configs unless explicitly blocked by protect-secrets
   if (READ_ONLY_TOOLS.has(event.tool)) return null;
 
@@ -136,7 +136,7 @@ export function checkG2ProtectedPaths(event: GuardEvent): GuardDecision | null {
   if (error) {
     return {
       action: 'block',
-      rule: 'G2',
+      rule: 'protect-config',
       reason: error,
     };
   }
@@ -148,7 +148,7 @@ export function checkG2ProtectedPaths(event: GuardEvent): GuardDecision | null {
     if (hit) {
       return {
         action: 'block',
-        rule: 'G2',
+        rule: 'protect-config',
         reason: `Protected path modification is forbidden: ${hit}`,
         details: { path: norm },
       };
@@ -168,7 +168,7 @@ export function checkG2ProtectedPaths(event: GuardEvent): GuardDecision | null {
     if (parsed.unterminatedQuote) {
       return {
         action: 'block',
-        rule: 'G2',
+        rule: 'protect-config',
         reason: 'Fail-closed: unterminated shell quote while checking protected paths.',
       };
     }
@@ -179,7 +179,7 @@ export function checkG2ProtectedPaths(event: GuardEvent): GuardDecision | null {
         if (hit) {
           return {
             action: 'block',
-            rule: 'G2',
+            rule: 'protect-config',
             reason: `Shell redirection to protected path is forbidden: ${hit}`,
             details: { path: norm },
           };
@@ -193,7 +193,7 @@ export function checkG2ProtectedPaths(event: GuardEvent): GuardDecision | null {
           if (hit) {
             return {
               action: 'block',
-              rule: 'G2',
+              rule: 'protect-config',
               reason: `Command targeting protected path is forbidden: ${hit}`,
               details: { path: norm },
             };

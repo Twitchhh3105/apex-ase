@@ -1,12 +1,12 @@
 import type { GuardDecision, GuardEvent, StackPack, TestWeakeningPatterns } from './contracts.js';
-import { checkG1Destructive } from './rules/g1-destructive.js';
-import { checkG2ProtectedPaths } from './rules/g2-protected-paths.js';
-import { checkG3Secrets } from './rules/g3-secrets.js';
-import { checkG4TestIntegrity } from './rules/g4-test-integrity.js';
-import { checkG5StopGate } from './rules/g5-stop-gate.js';
-import { checkG6BudgetBreaker } from './rules/g6-budget-breaker.js';
-import { checkG7DepsExistAsync, checkG7DepsExistSync } from './rules/g7-deps-exist.js';
-import { checkG9PhaseGate } from './rules/g9-phase-gate.js';
+import { checkBlockDestructive } from './rules/block-destructive.js';
+import { checkBudgetBreaker } from './rules/budget-breaker.js';
+import { checkFinishGate } from './rules/finish-gate.js';
+import { checkPhaseGate } from './rules/phase-gate.js';
+import { checkProtectConfig } from './rules/protect-config.js';
+import { checkProtectSecrets } from './rules/protect-secrets.js';
+import { checkRealDependenciesAsync, checkRealDependenciesSync } from './rules/real-dependencies.js';
+import { checkTestIntegrity } from './rules/test-integrity.js';
 
 export interface EvaluateOptions {
   testWeakening?: TestWeakeningPatterns;
@@ -61,17 +61,17 @@ export function evaluateGuardEvent(rawEvent: unknown, options: EvaluateOptions =
     }
 
     const checks: Array<() => GuardDecision | null> = [
-      () => checkG1Destructive(rawEvent),
-      () => checkG2ProtectedPaths(rawEvent),
-      () => checkG3Secrets(rawEvent),
-      () => checkG5StopGate(rawEvent),
-      () => checkG6BudgetBreaker(rawEvent),
-      () => checkG7DepsExistSync(rawEvent),
-      () => checkG9PhaseGate(rawEvent),
+      () => checkBlockDestructive(rawEvent),
+      () => checkProtectConfig(rawEvent),
+      () => checkProtectSecrets(rawEvent),
+      () => checkFinishGate(rawEvent),
+      () => checkBudgetBreaker(rawEvent),
+      () => checkRealDependenciesSync(rawEvent, options.stacks),
+      () => checkPhaseGate(rawEvent),
     ];
 
     if (shouldCheckTestIntegrity(rawEvent, options)) {
-      checks.push(() => checkG4TestIntegrity(rawEvent, options.testWeakening));
+      checks.push(() => checkTestIntegrity(rawEvent, options.testWeakening));
     }
 
     for (const runCheck of checks) {
@@ -111,8 +111,8 @@ export async function evaluateGuardEventAsync(
         reason: 'Fail-closed: malformed or incomplete GuardEvent payload.',
       };
     }
-    const g7 = await checkG7DepsExistAsync(rawEvent, options.stacks ?? []);
-    if (g7 && g7.action !== 'allow') return g7;
+    const depsDecision = await checkRealDependenciesAsync(rawEvent, options.stacks ?? []);
+    if (depsDecision && depsDecision.action !== 'allow') return depsDecision;
     return syncDecision;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

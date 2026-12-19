@@ -190,6 +190,33 @@ export function createTsJsStackPack(fetchImpl: typeof fetch = fetch): StackPack 
       }
     },
 
+    popularPackages(): Set<string> {
+      return new Set([
+        'lodash',
+        'express',
+        'react',
+        'preact',
+        'react-dom',
+        'vue',
+        'vite',
+        'axios',
+        'vitest',
+        'typescript',
+        'zod',
+        'chalk',
+        'commander',
+        'yaml',
+        'prettier',
+        'eslint',
+        'jest',
+        'next',
+        'tailwindcss',
+        'dotenv',
+        'uuid',
+        'rxjs',
+      ]);
+    },
+
     symbols: {
       treeSitterGrammar: 'tree-sitter-typescript',
       exportedSymbolQuery: '(export_statement declaration: (_) @export)',

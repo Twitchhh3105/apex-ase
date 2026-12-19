@@ -3,11 +3,11 @@ import { join } from 'node:path';
 import type { GuardDecision, GuardEvent } from '../contracts.js';
 
 interface EvidenceItem {
-  criterion_id?: string;
+  criterion?: string;
   status?: string;
 }
 
-export function checkG5StopGate(event: GuardEvent): GuardDecision | null {
+export function checkFinishGate(event: GuardEvent): GuardDecision | null {
   if (event.event !== 'stop' && event.event !== 'subagent_stop') return null;
   if (event.role !== 'builder') return null;
 
@@ -23,7 +23,7 @@ export function checkG5StopGate(event: GuardEvent): GuardDecision | null {
       if (!Array.isArray(parsed)) {
         return {
           action: 'block',
-          rule: 'G5',
+          rule: 'finish-gate',
           reason: 'Fail-closed: .apex/state/evidence.json must be a JSON array.',
         };
       }
@@ -31,7 +31,7 @@ export function checkG5StopGate(event: GuardEvent): GuardDecision | null {
     } catch {
       return {
         action: 'block',
-        rule: 'G5',
+        rule: 'finish-gate',
         reason: 'Fail-closed: unable to parse .apex/state/evidence.json.',
       };
     }
@@ -51,7 +51,7 @@ export function checkG5StopGate(event: GuardEvent): GuardDecision | null {
 
   return {
     action: 'block',
-    rule: 'G5',
+    rule: 'finish-gate',
     reason: `Builder cannot finish while ${failing.length} evidence item(s) remain 'fail' without a recorded blocked report.`,
   };
 }

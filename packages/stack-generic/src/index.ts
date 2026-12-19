@@ -59,6 +59,10 @@ export const stackPack: StackPack = {
     return false;
   },
 
+  popularPackages(): Set<string> {
+    return new Set();
+  },
+
   symbols: {
     treeSitterGrammar: 'none',
     exportedSymbolQuery: '',

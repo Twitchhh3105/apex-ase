@@ -3,15 +3,20 @@ export { parseShellCommand, type ParsedShell, type PipelineSegment, type SimpleC
 export { evaluateGuardEvent, evaluateGuardEventAsync, validateGuardEvent, type EvaluateOptions } from './engine.js';
 export { discoverAdapterById, discoverPlugins } from './plugin-loader.js';
 export { runGuardCli } from './cli.js';
-export { checkG1Destructive } from './rules/g1-destructive.js';
-export { checkG2ProtectedPaths, extractTargetPaths } from './rules/g2-protected-paths.js';
-export { checkG3Secrets } from './rules/g3-secrets.js';
-export { checkG4TestIntegrity } from './rules/g4-test-integrity.js';
-export { checkG5StopGate } from './rules/g5-stop-gate.js';
-export { checkG6BudgetBreaker } from './rules/g6-budget-breaker.js';
-export { checkG7DepsExistAsync, checkG7DepsExistSync, detectTyposquat, levenshteinDistance, type DepCandidate } from './rules/g7-deps-exist.js';
-export { checkG9PhaseGate } from './rules/g9-phase-gate.js';
-export { checkTestIntegrityBaseline } from './rules/test-integrity-baseline.js';
+export { checkBlockDestructive } from './rules/block-destructive.js';
+export { checkProtectConfig, extractTargetPaths, isProtectedPath } from './rules/protect-config.js';
+export { checkProtectSecrets } from './rules/protect-secrets.js';
+export { checkTestIntegrity } from './rules/test-integrity.js';
+export { checkFinishGate } from './rules/finish-gate.js';
+export { checkBudgetBreaker } from './rules/budget-breaker.js';
+export {
+  checkRealDependenciesAsync,
+  checkRealDependenciesSync,
+  detectTyposquat,
+  levenshteinDistance,
+  type DepCandidate,
+} from './rules/real-dependencies.js';
+export { checkPhaseGate } from './rules/phase-gate.js';
 export { SqliteWalLedger, defaultLedgerPath, openLedger } from './ledger.js';
 export {
   parseApprovers,

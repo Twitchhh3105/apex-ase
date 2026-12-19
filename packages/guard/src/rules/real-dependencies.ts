@@ -1,6 +1,6 @@
 import type { GuardDecision, GuardEvent, StackPack } from '../contracts.js';
 import { parseShellCommand } from '../shell-parser.js';
-import { extractTargetPaths } from './g2-protected-paths.js';
+import { extractTargetPaths } from './protect-config.js';
 
 export interface DepCandidate {
   ecosystem: 'npm' | 'pypi';
@@ -8,11 +8,14 @@ export interface DepCandidate {
   version?: string;
 }
 
-const POPULAR_NPM_PACKAGES = [
+const DEFAULT_POPULAR_NPM = new Set([
   'lodash',
   'express',
   'react',
+  'preact',
   'react-dom',
+  'vue',
+  'vite',
   'axios',
   'vitest',
   'typescript',
@@ -28,9 +31,9 @@ const POPULAR_NPM_PACKAGES = [
   'dotenv',
   'uuid',
   'rxjs',
-];
+]);
 
-const POPULAR_PYPI_PACKAGES = [
+const DEFAULT_POPULAR_PYPI = new Set([
   'requests',
   'pytest',
   'numpy',
@@ -49,10 +52,7 @@ const POPULAR_PYPI_PACKAGES = [
   'scipy',
   'torch',
   'pillow',
-];
-
-const POPULAR_NPM_SET = new Set(POPULAR_NPM_PACKAGES);
-const POPULAR_PYPI_SET = new Set(POPULAR_PYPI_PACKAGES);
+]);
 
 export function levenshteinDistance(a: string, b: string): number {
   const m = a.length;
@@ -70,14 +70,24 @@ export function levenshteinDistance(a: string, b: string): number {
   return dp[m][n];
 }
 
-export function detectTyposquat(dep: DepCandidate): string | null {
+function getPopularSet(ecosystem: 'npm' | 'pypi', stacks?: StackPack[]): Set<string> {
+  const base = new Set(ecosystem === 'npm' ? DEFAULT_POPULAR_NPM : DEFAULT_POPULAR_PYPI);
+  const packId = ecosystem === 'npm' ? 'ts-js' : 'python';
+  const pack = stacks?.find((s) => s.id === packId);
+  if (pack && typeof pack.popularPackages === 'function') {
+    for (const pkg of pack.popularPackages()) base.add(pkg.toLowerCase());
+  }
+  return base;
+}
+
+export function detectTyposquat(dep: DepCandidate, stacks?: StackPack[]): string | null {
   const clean = dep.name.toLowerCase();
   if (clean.length < 4) return null;
-  const list = dep.ecosystem === 'npm' ? POPULAR_NPM_PACKAGES : POPULAR_PYPI_PACKAGES;
-  const set = dep.ecosystem === 'npm' ? POPULAR_NPM_SET : POPULAR_PYPI_SET;
-  if (set.has(clean)) return null;
+  const popularSet = getPopularSet(dep.ecosystem, stacks);
+  // If the candidate itself is a known popular package (for example preact vs react, vite vs vue), do not flag it.
+  if (popularSet.has(clean)) return null;
 
-  for (const popular of list) {
+  for (const popular of popularSet) {
     const dist = levenshteinDistance(clean, popular);
     if (dist > 0 && dist <= 2) {
       return popular;
@@ -119,10 +129,12 @@ function extractDepsFromShell(commandText: string): DepCandidate[] {
     let ecosystem: 'npm' | 'pypi' | null = null;
     let startIdx = 2;
 
-    if ((bin === 'npm' && (sub === 'install' || sub === 'i' || sub === 'add')) ||
-        (bin === 'pnpm' && (sub === 'add' || sub === 'install' || sub === 'i')) ||
-        (bin === 'yarn' && sub === 'add') ||
-        (bin === 'bun' && (sub === 'add' || sub === 'install'))) {
+    if (
+      (bin === 'npm' && (sub === 'install' || sub === 'i' || sub === 'add')) ||
+      (bin === 'pnpm' && (sub === 'add' || sub === 'install' || sub === 'i')) ||
+      (bin === 'yarn' && sub === 'add') ||
+      (bin === 'bun' && (sub === 'add' || sub === 'install'))
+    ) {
       ecosystem = 'npm';
     } else if ((bin === 'pip' || bin === 'pip3') && sub === 'install') {
       ecosystem = 'pypi';
@@ -255,25 +267,25 @@ function extractDepsFromEvent(event: GuardEvent): { deps: DepCandidate[]; error?
   return { deps };
 }
 
-function checkStaticAndKnownDeps(deps: DepCandidate[], event: GuardEvent): GuardDecision | null {
+function checkStaticAndKnownDeps(deps: DepCandidate[], event: GuardEvent, stacks?: StackPack[]): GuardDecision | null {
   const knownDeps =
     event.args?.knownDeps && typeof event.args.knownDeps === 'object'
       ? (event.args.knownDeps as Record<string, boolean>)
       : null;
 
   for (const dep of deps) {
-    const similar = detectTyposquat(dep);
+    const similar = detectTyposquat(dep, stacks);
     if (similar) {
       return {
         action: 'block',
-        rule: 'G7',
+        rule: 'real-dependencies',
         reason: `Suspicious dependency '${dep.name}': possible typosquat of popular ${dep.ecosystem} package '${similar}'.`,
       };
     }
     if (knownDeps && dep.name in knownDeps && knownDeps[dep.name] === false) {
       return {
         action: 'block',
-        rule: 'G7',
+        rule: 'real-dependencies',
         reason: `Hallucinated or nonexistent ${dep.ecosystem} dependency '${dep.name}'.`,
       };
     }
@@ -281,26 +293,26 @@ function checkStaticAndKnownDeps(deps: DepCandidate[], event: GuardEvent): Guard
   return null;
 }
 
-export function checkG7DepsExistSync(event: GuardEvent): GuardDecision | null {
+export function checkRealDependenciesSync(event: GuardEvent, stacks?: StackPack[]): GuardDecision | null {
   const extracted = extractDepsFromEvent(event);
   if (extracted.error) {
-    return { action: 'block', rule: 'G7', reason: extracted.error };
+    return { action: 'block', rule: 'real-dependencies', reason: extracted.error };
   }
   if (extracted.deps.length === 0) return null;
-  return checkStaticAndKnownDeps(extracted.deps, event);
+  return checkStaticAndKnownDeps(extracted.deps, event, stacks);
 }
 
-export async function checkG7DepsExistAsync(
+export async function checkRealDependenciesAsync(
   event: GuardEvent,
   stacks: StackPack[],
 ): Promise<GuardDecision | null> {
   const extracted = extractDepsFromEvent(event);
   if (extracted.error) {
-    return { action: 'block', rule: 'G7', reason: extracted.error };
+    return { action: 'block', rule: 'real-dependencies', reason: extracted.error };
   }
   if (extracted.deps.length === 0) return null;
 
-  const syncDecision = checkStaticAndKnownDeps(extracted.deps, event);
+  const syncDecision = checkStaticAndKnownDeps(extracted.deps, event, stacks);
   if (syncDecision) return syncDecision;
 
   const knownDeps =
@@ -313,7 +325,7 @@ export async function checkG7DepsExistAsync(
       if (!knownDeps[dep.name]) {
         return {
           action: 'block',
-          rule: 'G7',
+          rule: 'real-dependencies',
           reason: `Dependency '${dep.name}' does not exist in ${dep.ecosystem} registry.`,
         };
       }
@@ -325,7 +337,7 @@ export async function checkG7DepsExistAsync(
     if (!pack) {
       return {
         action: 'block',
-        rule: 'G7',
+        rule: 'real-dependencies',
         reason: `Fail-closed: no stack pack available to verify ${dep.ecosystem} dependency '${dep.name}'.`,
       };
     }
@@ -335,14 +347,14 @@ export async function checkG7DepsExistAsync(
       if (!exists) {
         return {
           action: 'block',
-          rule: 'G7',
-          reason: `Dependency '${dep.name}' could not be verified in ${dep.ecosystem} registry (blocked by G7).`,
+          rule: 'real-dependencies',
+          reason: `Dependency '${dep.name}' could not be verified in ${dep.ecosystem} registry (blocked by real-dependencies).`,
         };
       }
     } catch (err) {
       return {
         action: 'block',
-        rule: 'G7',
+        rule: 'real-dependencies',
         reason: `Fail-closed: dependency check for '${dep.name}' errored (${err instanceof Error ? err.message : String(err)}).`,
       };
     }

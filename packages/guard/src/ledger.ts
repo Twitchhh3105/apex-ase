@@ -87,7 +87,7 @@ CREATE TABLE IF NOT EXISTS claims (
 CREATE TABLE IF NOT EXISTS evidence (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id TEXT NOT NULL,
-  criterion_id TEXT NOT NULL,
+  criterion TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'fail' CHECK (status IN ('fail', 'pass')),
   command TEXT NOT NULL,
   exit_code INTEGER NOT NULL,
@@ -100,7 +100,7 @@ CREATE TABLE IF NOT EXISTS evidence (
 
 CREATE TABLE IF NOT EXISTS criteria_changes (
   id TEXT PRIMARY KEY,
-  req_id TEXT NOT NULL,
+  criterion TEXT NOT NULL,
   before_hash TEXT NOT NULL,
   after_hash TEXT NOT NULL,
   reason TEXT NOT NULL,
@@ -318,12 +318,12 @@ export class SqliteWalLedger implements LedgerBackend {
     return this.withTransaction(() => {
       const res = this.db
         .prepare(
-          `INSERT INTO evidence (task_id, criterion_id, status, command, exit_code, log_path, audit_run_id, recorded_by)
+          `INSERT INTO evidence (task_id, criterion, status, command, exit_code, log_path, audit_run_id, recorded_by)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           evidence.task_id,
-          evidence.criterion_id,
+          evidence.criterion,
           evidence.status,
           evidence.command,
           evidence.exit_code,
@@ -386,12 +386,12 @@ export class SqliteWalLedger implements LedgerBackend {
     this.withTransaction(() => {
       this.db
         .prepare(
-          `INSERT INTO criteria_changes (id, req_id, before_hash, after_hash, reason, approved_by, signature)
+          `INSERT INTO criteria_changes (id, criterion, before_hash, after_hash, reason, approved_by, signature)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           change.id,
-          change.req_id,
+          change.criterion,
           change.before_hash,
           change.after_hash,
           change.reason,
@@ -407,18 +407,18 @@ export class SqliteWalLedger implements LedgerBackend {
       .all() as unknown as CriteriaChangeRecord[];
   }
 
-  hasApprovedCriteriaChange(reqIdOrPath: string): boolean {
+  hasApprovedCriteriaChange(criterionOrPath: string): boolean {
     const row = this.db
       .prepare(
         `SELECT COUNT(*) AS cnt FROM criteria_changes
-         WHERE req_id = ? AND length(trim(approved_by)) > 0 AND length(trim(signature)) > 0`,
+         WHERE criterion = ? AND length(trim(approved_by)) > 0 AND length(trim(signature)) > 0`,
       )
-      .get(reqIdOrPath);
+      .get(criterionOrPath);
     if (Number(row?.cnt ?? 0) > 0) return true;
     const wildcard = this.db
       .prepare(
         `SELECT COUNT(*) AS cnt FROM criteria_changes
-         WHERE req_id = '*' AND length(trim(approved_by)) > 0 AND length(trim(signature)) > 0`,
+         WHERE criterion = '*' AND length(trim(approved_by)) > 0 AND length(trim(signature)) > 0`,
       )
       .get();
     return Number(wildcard?.cnt ?? 0) > 0;
@@ -507,7 +507,7 @@ export class SqliteWalLedger implements LedgerBackend {
       lines.push('| Task | Criterion | Status | Exit | Recorded By | Command |');
       lines.push('|---|---|---|---|---|---|');
       for (const e of evidence) {
-        lines.push(`| ${e.task_id} | ${e.criterion_id} | ${e.status} | ${e.exit_code} | ${e.recorded_by ?? 'unknown'} | \`${e.command}\` |`);
+        lines.push(`| ${e.task_id} | ${e.criterion} | ${e.status} | ${e.exit_code} | ${e.recorded_by ?? 'unknown'} | \`${e.command}\` |`);
       }
     }
 
@@ -516,7 +516,7 @@ export class SqliteWalLedger implements LedgerBackend {
       lines.push('_No criteria changes._');
     } else {
       for (const cc of criteria) {
-        lines.push(`- \`${cc.id}\` (${cc.req_id}): ${cc.reason} [approved_by=${cc.approved_by}]`);
+        lines.push(`- \`${cc.id}\` (${cc.criterion}): ${cc.reason} [approved_by=${cc.approved_by}]`);
       }
     }
 

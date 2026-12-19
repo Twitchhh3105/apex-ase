@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { GuardDecision, GuardEvent, LaneId, PhaseId } from '../contracts.js';
 import { defaultLedgerPath, openLedger } from '../ledger.js';
-import { extractTargetPaths } from './g2-protected-paths.js';
+import { extractTargetPaths } from './protect-config.js';
 
 const WRITE_OR_EDIT_TOOLS = new Set([
   'Write',
@@ -42,28 +42,28 @@ function loadPipelineSnapshot(event: GuardEvent): { snapshot?: PipelineSnapshot;
     };
   }
 
-  if (!event.change_id) {
-    return { error: 'Fail-closed: pipeline mode requires change_id.' };
+  if (!event.change) {
+    return { error: 'Fail-closed: pipeline mode requires change.' };
   }
 
   const dbPath = defaultLedgerPath(event.cwd);
   if (!existsSync(dbPath)) {
-    return { error: `Fail-closed: pipeline ledger missing for change '${event.change_id}'.` };
+    return { error: `Fail-closed: pipeline ledger missing for change '${event.change}'.` };
   }
 
   try {
     const ledger = openLedger(event.cwd);
     try {
-      const ch = ledger.getChange(event.change_id);
+      const ch = ledger.getChange(event.change);
       if (!ch) {
-        return { error: `Fail-closed: unknown change_id '${event.change_id}' in ledger.` };
+        return { error: `Fail-closed: unknown change '${event.change}' in ledger.` };
       }
-      const evRows = ledger.listEvidenceForChange(event.change_id);
+      const evRows = ledger.listEvidenceForChange(event.change);
       return {
         snapshot: {
           lane: ch.lane,
           phase: ch.phase,
-          hasRedTest: ledger.hasRedTestEvidence(event.change_id, event.task_id),
+          hasRedTest: ledger.hasRedTestEvidence(event.change, event.task),
           hasFailingEvidence: evRows.some((r) => r.status === 'fail') && !evRows.some((r) => r.status === 'pass'),
         },
       };
@@ -77,32 +77,30 @@ function loadPipelineSnapshot(event: GuardEvent): { snapshot?: PipelineSnapshot;
   }
 }
 
-export function checkG9PhaseGate(event: GuardEvent): GuardDecision | null {
-  // Section 5.1: In standalone mode, G9 phase gate does NOT apply.
+export function checkPhaseGate(event: GuardEvent): GuardDecision | null {
+  // In standalone mode, phase-gate does not apply.
   if (event.mode !== 'pipeline') return null;
 
   const { snapshot, error } = loadPipelineSnapshot(event);
   if (error || !snapshot) {
     return {
       action: 'block',
-      rule: 'G9',
+      rule: 'phase-gate',
       reason: error ?? 'Fail-closed: unable to resolve pipeline state.',
     };
   }
 
-  // Block transition to landed while evidence remains fail
   if (event.args?.targetPhase === 'landed' || event.tool === 'apex_land') {
     if (snapshot.hasFailingEvidence) {
       return {
         action: 'block',
-        rule: 'G9',
+        rule: 'phase-gate',
         reason: 'Cannot transition change to landed while evidence remains fail.',
       };
     }
   }
 
-  // Enforce spec/lock + TDD red-test gates on production code edits in T1+
-  if (event.event === 'pre_tool' && WRITE_OR_EDIT_TOOLS.has(event.tool) && snapshot.lane !== 'T0') {
+  if (event.event === 'pre_tool' && WRITE_OR_EDIT_TOOLS.has(event.tool) && snapshot.lane !== 'tiny') {
     const paths = extractTargetPaths(event).map((p) => p.replace(/\\/g, '/').replace(/^\.\//, ''));
     const touchesProdCode = paths.some((p) => p.length > 0 && !NON_PROD_PATH_RE.test(p));
 
@@ -110,15 +108,15 @@ export function checkG9PhaseGate(event: GuardEvent): GuardDecision | null {
       if (PRE_SLICE_PHASES.has(snapshot.phase)) {
         return {
           action: 'block',
-          rule: 'G9',
+          rule: 'phase-gate',
           reason: `Phase gate (lane ${snapshot.lane}): cannot edit production code during phase '${snapshot.phase}' before spec, lock, and slice.`,
         };
       }
       if (!snapshot.hasRedTest) {
         return {
           action: 'block',
-          rule: 'G9',
-          reason: `TDD gate (lane ${snapshot.lane}): record a failing (red) test run before editing production code.`,
+          rule: 'phase-gate',
+          reason: `TDD gate (lane ${snapshot.lane}): record a failing (red) test run via apex verify before editing production code.`,
         };
       }
     }

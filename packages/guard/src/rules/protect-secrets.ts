@@ -1,6 +1,6 @@
 import type { GuardDecision, GuardEvent } from '../contracts.js';
 import { parseShellCommand } from '../shell-parser.js';
-import { extractTargetPaths } from './g2-protected-paths.js';
+import { extractTargetPaths } from './protect-config.js';
 
 const SECRET_PATH_PATTERNS: Array<{ re: RegExp; label: string }> = [
   { re: /(?:^|[\\/]|~[\\/]|%USERPROFILE%[\\/]|\$HOME[\\/])\.ssh(?:[\\/]|$)/i, label: '~/.ssh' },
@@ -36,20 +36,18 @@ function isSecretPath(candidate: string): string | null {
   return null;
 }
 
-export function checkG3Secrets(event: GuardEvent): GuardDecision | null {
-  // Check explicit paths (blocks both reads and writes)
+export function checkProtectSecrets(event: GuardEvent): GuardDecision | null {
   for (const p of extractTargetPaths(event)) {
     const hit = isSecretPath(p);
     if (hit) {
       return {
         action: 'block',
-        rule: 'G3',
+        rule: 'protect-secrets',
         reason: `Access to secret path is forbidden (${hit}).`,
       };
     }
   }
 
-  // Check shell command arguments / redirects
   const cmdText =
     typeof event.args?.command === 'string'
       ? event.args.command
@@ -62,7 +60,7 @@ export function checkG3Secrets(event: GuardEvent): GuardDecision | null {
     if (parsed.unterminatedQuote) {
       return {
         action: 'block',
-        rule: 'G3',
+        rule: 'protect-secrets',
         reason: 'Fail-closed: unterminated shell quote while checking secret paths.',
       };
     }
@@ -72,7 +70,7 @@ export function checkG3Secrets(event: GuardEvent): GuardDecision | null {
         if (hit) {
           return {
             action: 'block',
-            rule: 'G3',
+            rule: 'protect-secrets',
             reason: `Shell access to secret path is forbidden (${hit}).`,
           };
         }
@@ -80,14 +78,12 @@ export function checkG3Secrets(event: GuardEvent): GuardDecision | null {
     }
   }
 
-  // Scan content/diff being written
   const writeBuffers: string[] = [];
   for (const key of ['content', 'Content', 'Replacement', 'new_string', 'TargetContent']) {
     const v = event.args?.[key];
     if (typeof v === 'string') writeBuffers.push(v);
   }
   if (typeof event.diff === 'string') {
-    // Only scan added lines in diffs to avoid false positives on deleted lines
     const added = event.diff
       .split(/\r?\n/)
       .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
@@ -100,7 +96,7 @@ export function checkG3Secrets(event: GuardEvent): GuardDecision | null {
       if (re.test(buf)) {
         return {
           action: 'block',
-          rule: 'G3',
+          rule: 'protect-secrets',
           reason: `Potential secret detected in write payload (${label}).`,
         };
       }

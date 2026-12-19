@@ -13,7 +13,7 @@ export type GuardEventType =
 
 export type GuardMode = 'standalone' | 'pipeline';
 export type GuardRole = 'builder' | 'auditor' | 'planner';
-export type LaneId = 'T0' | 'T1' | 'T2' | 'T3';
+export type LaneId = 'tiny' | 'focused' | 'broad' | 'critical';
 
 export interface GuardEvent {
   source: GuardEventSource;
@@ -21,8 +21,8 @@ export interface GuardEvent {
   mode: GuardMode;
   role: GuardRole;
   lane?: LaneId;
-  change_id?: string;
-  task_id?: string;
+  change?: string;
+  task?: string;
   tool: string;
   args: Record<string, unknown>;
   paths: string[];
@@ -84,6 +84,7 @@ export interface StackPack {
   commands(repoRoot: string): StackCommands;
   testWeakening: TestWeakeningPatterns;
   depExists(name: string, version?: string): Promise<boolean>;
+  popularPackages(): Set<string>;
   symbols: SymbolConfig;
   gates(repoRoot: string): StackGates;
 }
@@ -240,7 +241,7 @@ export interface ClaimRecord {
 export interface EvidenceRecord {
   id?: number;
   task_id: string;
-  criterion_id: string;
+  criterion: string;
   status: EvidenceStatus;
   command: string;
   exit_code: number;
@@ -252,7 +253,7 @@ export interface EvidenceRecord {
 
 export interface CriteriaChangeRecord {
   id: string;
-  req_id: string;
+  criterion: string;
   before_hash: string;
   after_hash: string;
   reason: string;
@@ -306,7 +307,7 @@ export interface LedgerBackend {
   hasRedTestEvidence(changeId: string, taskId?: string): boolean;
   recordCriteriaChange(change: CriteriaChangeRecord): void;
   listCriteriaChanges(): CriteriaChangeRecord[];
-  hasApprovedCriteriaChange(reqIdOrPath: string): boolean;
+  hasApprovedCriteriaChange(criterionOrPath: string): boolean;
   recordRun(run: RunRecord): void;
   listRuns(taskId?: string): RunRecord[];
   addMemory(entry: MemoryRecord): void;

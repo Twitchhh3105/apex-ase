@@ -106,6 +106,29 @@ export function createPythonStackPack(fetchImpl: typeof fetch = fetch): StackPac
       }
     },
 
+    popularPackages(): Set<string> {
+      return new Set([
+        'requests',
+        'pytest',
+        'numpy',
+        'pandas',
+        'fastapi',
+        'pydantic',
+        'django',
+        'flask',
+        'ruff',
+        'mypy',
+        'sqlalchemy',
+        'httpx',
+        'uvicorn',
+        'click',
+        'boto3',
+        'scipy',
+        'torch',
+        'pillow',
+      ]);
+    },
+
     symbols: {
       treeSitterGrammar: 'tree-sitter-python',
       exportedSymbolQuery: '(module (function_definition name: (identifier) @name))',

@@ -28,18 +28,18 @@ describe('SqliteWalLedger', () => {
 
       ledger.createChange({
         id: 'chg-001',
-        lane: 'T1',
+        lane: 'focused',
         phase: 'routed',
-        route_json: JSON.stringify({ lane: 'T1' }),
+        route_json: JSON.stringify({ lane: 'focused' }),
         harness: 'claude-code',
         surface: 'cli',
-        enforcement_level: 'A',
+        enforcement_level: 'tool',
       });
       ledger.updateChangePhase('chg-001', 'sliced');
       expect(ledger.getChange('chg-001')?.phase).toBe('sliced');
 
       ledger.createTask({
-        id: 'task-1',
+        id: 'task-one',
         change_id: 'chg-001',
         title: 'Implement login validation',
         status: 'pending',
@@ -49,34 +49,33 @@ describe('SqliteWalLedger', () => {
       });
 
       ledger.addClaim({
-        task_id: 'task-1',
+        task_id: 'task-one',
         kind: 'path',
         target: 'src/auth.ts',
         mode: 'exclusive',
         released_at: null,
       });
 
-      // Builder can record red test ('fail')
       ledger.recordEvidence(
         {
-          task_id: 'task-1',
-          criterion_id: 'TDD-RED-1',
+          task_id: 'task-one',
+          criterion: 'tdd-red-test',
           status: 'fail',
           command: 'vitest run tests/auth.test.ts',
           exit_code: 1,
           log_path: null,
           audit_run_id: null,
         },
-        'builder',
+        'verify',
       );
-      expect(ledger.hasRedTestEvidence('chg-001', 'task-1')).toBe(true);
+      expect(ledger.hasRedTestEvidence('chg-001', 'task-one')).toBe(true);
 
-      // Axiom 3: builder MUST NOT record 'pass'
+      // Builder must not record pass evidence.
       expect(() =>
         ledger.recordEvidence(
           {
-            task_id: 'task-1',
-            criterion_id: 'REQ-001',
+            task_id: 'task-one',
+            criterion: 'req:login-validation',
             status: 'pass',
             command: 'vitest run',
             exit_code: 0,
@@ -87,11 +86,10 @@ describe('SqliteWalLedger', () => {
         ),
       ).toThrow(/Axiom 3/);
 
-      // Auditor and verify CAN record 'pass'
       ledger.recordEvidence(
         {
-          task_id: 'task-1',
-          criterion_id: 'REQ-001',
+          task_id: 'task-one',
+          criterion: 'req:login-validation',
           status: 'pass',
           command: 'apex audit',
           exit_code: 0,
@@ -104,7 +102,7 @@ describe('SqliteWalLedger', () => {
       const md = ledger.renderMarkdown();
       expect(md).toContain('chg-001');
       expect(md).toContain('Implement login validation');
-      expect(md).toContain('REQ-001');
+      expect(md).toContain('req:login-validation');
     } finally {
       ledger.close();
     }
@@ -116,12 +114,12 @@ describe('SqliteWalLedger', () => {
     try {
       ledger.createChange({
         id: 'chg-tx',
-        lane: 'T1',
+        lane: 'focused',
         phase: 'routed',
         route_json: '{}',
         harness: 'cli',
         surface: 'cli',
-        enforcement_level: 'B',
+        enforcement_level: 'git',
       });
 
       expect(() =>
@@ -136,7 +134,7 @@ describe('SqliteWalLedger', () => {
       expect(() =>
         ledger.recordCriteriaChange({
           id: 'cc-1',
-          req_id: 'REQ-001',
+          criterion: 'req:login-validation',
           before_hash: 'aaa',
           after_hash: 'bbb',
           reason: 'Relaxed check',
@@ -147,14 +145,14 @@ describe('SqliteWalLedger', () => {
 
       ledger.recordCriteriaChange({
         id: 'cc-2',
-        req_id: 'REQ-001',
+        criterion: 'req:login-validation',
         before_hash: 'aaa',
         after_hash: 'bbb',
         reason: 'Updated per product owner',
         approved_by: 'alice',
         signature: 'sig-123',
       });
-      expect(ledger.hasApprovedCriteriaChange('REQ-001')).toBe(true);
+      expect(ledger.hasApprovedCriteriaChange('req:login-validation')).toBe(true);
     } finally {
       ledger.close();
     }

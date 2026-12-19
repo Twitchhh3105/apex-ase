@@ -4,7 +4,7 @@ import { canPreCommitApproveConfig, verifyRangeProtectedSignatures } from './app
 import type { GuardDecision, GuardEvent, GuardEventType } from './contracts.js';
 import { evaluateGuardEventAsync } from './engine.js';
 import { discoverAdapterById, discoverPlugins } from './plugin-loader.js';
-import { isProtectedPath } from './rules/g2-protected-paths.js';
+import { isProtectedPath } from './rules/protect-config.js';
 
 function readStdinText(): string {
   try {
