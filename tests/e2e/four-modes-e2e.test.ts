@@ -183,7 +183,28 @@ describe('four-modes exit gate: four usage modes, /apex entrypoint, module flex,
     expect(plan.modules.enabled).toContain('pbt');
     expect(plan.modules.skipped.some((s) => s.name === 'clarify' && s.reason.includes('off'))).toBe(true);
 
+    // Non-dry-run pipeline still completes when optional module is off
+    const livePlan = runApexEntrypoint(repo, 'Add divide helper with tests', {
+      files: ['src/math.ts', 'tests/math.test.ts'],
+    });
+    expect(livePlan.executedPhases).toEqual(['routed', 'specified', 'locked', 'sliced']);
+    expect(livePlan.modules.skipped.some((s) => s.name === 'clarify')).toBe(true);
+
+    // Disabling a core guard rule via CLI without signature fails non-zero
+    const cliFail = await runCli(['modules', 'disable', 'test-integrity', '--cwd', repo]);
+    expect(cliFail).toBe(1);
     expect(() => disableModule(repo, 'test-integrity')).toThrow(/human-signed/);
+
+    // Modifying .apex/config.yaml without an approver signature is blocked at Git pre-commit layer
+    const configPath = join(repo, '.apex', 'config.yaml');
+    const prevConfig = readFileSync(configPath, 'utf8');
+    writeFileSync(configPath, 'core:\n  guard: []\n', 'utf8');
+    execFileSync('git', ['add', '.apex/config.yaml'], { cwd: repo, stdio: 'ignore' });
+    const preCommitRes = await runGuardCli(['--staged', '--hook', 'pre-commit', '--cwd', repo]);
+    expect(preCommitRes.exitCode).toBe(2);
+    expect(preCommitRes.stderr).toContain('protect-config');
+    execFileSync('git', ['reset', '-q', '--', '.apex/config.yaml'], { cwd: repo, stdio: 'ignore' });
+    writeFileSync(configPath, prevConfig, 'utf8');
 
     disableModule(repo, 'test-integrity', { approvedBy: 'lead-eng', signature: 'sig-abc' });
     const ledger = openLedger(repo);
@@ -284,7 +305,7 @@ describe('four-modes exit gate: four usage modes, /apex entrypoint, module flex,
   it('passes all standalone skill contracts and isolated execution checks', async () => {
     const summary = await testSkillsStandalone({ kitRoot });
     expect(summary.ok).toBe(true);
-    expect(summary.results.length).toBe(9);
+    expect(summary.results.length).toBe(12);
     for (const r of summary.results) {
       expect(r.ok).toBe(true);
       expect(r.standaloneVerified).toBe(true);
