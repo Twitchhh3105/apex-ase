@@ -1,0 +1,15 @@
+name: apex-survey
+group: context
+standalone: true
+inputs:
+  - name: targets
+    required: false
+    fallback: Survey src/ and packages/ relative to the repository root
+outputs:
+  - path: .apex/state/survey.md
+    format: markdown
+    description: Verified path:symbol inventory (or changes/<change>/survey.md in pipeline mode)
+fallbacks:
+  noLedger: Save survey findings to .apex/state/survey.md without updating change state
+  noLsp: Extract exported symbols with stack pack symbol extractors instead of an external language server
+  noSecondHarness: Execute locally with read-only inspection only

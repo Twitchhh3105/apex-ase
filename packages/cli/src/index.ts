@@ -16,12 +16,22 @@ import {
   runApexEntrypoint,
   runAudit,
   runBuildStep,
+  runCheckpoint,
+  runClarify,
+  runDepsExistGate,
   runDoctor,
+  runDriftCheck,
+  runSpecCoverage,
+  runSpecLint,
+  runStackGates,
+  runSurvey,
   runVerify,
   sliceSpec,
   testSkillsStandalone,
   uninstallApex,
   updateApex,
+  verifySurveyAnchors,
+  vetLogFile,
   vetSkill,
   type DoctorReport,
 } from '@apex-ase/installer';
@@ -32,20 +42,24 @@ function printUsage(): void {
   console.log(`APEX-ASE CLI
 
 Usage:
-  apex init [--yes] [--dry-run] [--profile minimal|standard|full] [--harness <ids>] [--stack <ids>]
+  apex init [--yes] [--dry-run] [--profile minimal|standard|full] [--harness <ids>] [--stack <ids>] [--ci github|gitlab|both]
   apex update | uninstall
   apex add <stack|harness> <name> | apex remove <stack|harness> <name>
   apex doctor [--probe] [--json]
-  apex vet <path> [--add] [--json]
+  apex vet <path> [--add] [--log] [--json]
   apex test skills --standalone [--harness <id>]
-  apex run "<request>" [--lane tiny|focused|broad|critical] [--reason <text>] [--until <phase>] [--resume <id>] [--dry-run] [--files <a,b>]
+  apex run "<request>" [--lane tiny|focused|broad|critical] [--reason <text>] [--until <phase>] [--resume <id>] [--dry-run] [--files <a,b>] [--override-enforcement]
   apex route "<request>" [--files <a,b>] [--lane tiny|focused|broad|critical] [--reason <text>] [--out <path>]
+  apex clarify "<request>" [--change <id>] [--answer <text>] [--decision-title <text>] [--decision-summary <text>]
+  apex survey [paths...] [--change <id>] [--out <file>] [--verify <survey-file>]
   apex spec "<request>" [--change <id>] [--lane tiny|focused|broad|critical]
   apex lock <spec-path> [--change <id>] [--lane tiny|focused|broad|critical] [--approved-by <name>] [--signature <sig>]
   apex slice <spec-path> [--change <id>] [--files <a,b>]
   apex build [--change <id>] [--task <id>] [--record-red <cmd>]
-  apex audit [--change <id>] [--diff <file>] [--criteria <file>] [--out <file>]
+  apex audit [--change <id>] [--diff <file>] [--criteria <file>] [--log <file>] [--cross-family] [--require-cross-family] [--builder-harness <id>] [--out <file>]
+  apex checkpoint [--change <id>] [--summary <text>] [--out <file>]
   apex verify [--fast] [--change <id>]
+  apex spec-lint | apex drift-check [--base <ref>] [--head <ref>] [--lane <id>] | apex spec-coverage | apex deps-exist [--base <ref>] [--head <ref>] [--all] | apex gates --lane <broad|critical> [--dry-run]
   apex ledger render [--out <file>] | apex ledger status
   apex modules [enable <name> [--experimental] [--evidence <file>] | disable <name> [--approved-by <n> --signature <s>]]`);
 }
@@ -85,6 +99,11 @@ function formatDoctor(report: DoctorReport): string {
         `  - ${s.id}: ${s.toolsMissing.length === 0 ? 'all baseline tools ready' : `MISSING [${s.toolsMissing.join(', ')}]`}`,
       );
     }
+  }
+
+  if (report.skillsLock.issues.length > 0) {
+    lines.push('\nSkills Lock Issues:');
+    for (const issue of report.skillsLock.issues) lines.push(`  ! ${issue}`);
   }
 
   if (report.warnings.length > 0) {
@@ -133,6 +152,16 @@ const VALUE_FLAGS = new Set([
   '--approved-by',
   '--signature',
   '--evidence',
+  '--ci',
+  '--answer',
+  '--decision-title',
+  '--decision-summary',
+  '--verify',
+  '--summary',
+  '--log',
+  '--builder-harness',
+  '--base',
+  '--head',
 ]);
 
 export async function runCli(argv: string[]): Promise<number> {
@@ -185,7 +214,8 @@ export async function runCli(argv: string[]): Promise<number> {
       }
     }
 
-    const res = await installApex({ repoRoot, profile, yes: true, dryRun, harnesses, stacks, genericCommands });
+    const ciArg = parseFlagValue(rest, '--ci') as 'github' | 'gitlab' | 'both' | undefined;
+    const res = await installApex({ repoRoot, profile, yes: true, dryRun, harnesses, stacks, ci: ciArg, genericCommands });
     if (dryRun) {
       console.log(`Dry run (profile=${res.profile}):`);
       for (const d of res.diffs) console.log(`  [${d.status}] ${d.path}`);
@@ -237,13 +267,23 @@ export async function runCli(argv: string[]): Promise<number> {
   }
 
   if (cmd === 'vet') {
+    const logFlag = rest.includes('--log');
     const pos = collectPositionalArgs(rest, VALUE_FLAGS);
-    const target = pos[0];
+    const target = parseFlagValue(rest, '--log') ?? pos[0];
     if (!target) {
-      console.error('Usage: apex vet <path> [--add] [--json]');
+      console.error('Usage: apex vet <path> [--add] [--log] [--json]');
       return 1;
     }
     try {
+      if (logFlag) {
+        const report = vetLogFile(target, repoRoot);
+        if (jsonOut) console.log(JSON.stringify(report, null, 2));
+        else {
+          console.log(`Vet log ${report.ok ? 'PASS' : 'FAIL'}: ${report.targetPath} (${report.findings.length} finding(s))`);
+          for (const f of report.findings) console.log(`  - [${f.severity}:${f.rule}] ${f.message}`);
+        }
+        return report.ok ? 0 : 1;
+      }
       const report = vetSkill(target, repoRoot, { add: rest.includes('--add') });
       if (jsonOut) console.log(JSON.stringify(report, null, 2));
       else {
@@ -362,11 +402,103 @@ export async function runCli(argv: string[]): Promise<number> {
     }
   }
 
+  if (cmd === 'clarify') {
+    const pos = collectPositionalArgs(rest, VALUE_FLAGS);
+    const request = pos.join(' ');
+    if (!request) {
+      console.error('Usage: apex clarify "<request>" [--change <id>] [--answer <text>] [--decision-title <text>]');
+      return 1;
+    }
+    const answer = parseFlagValue(rest, '--answer');
+    const out = runClarify(repoRoot, request, {
+      changeId: parseFlagValue(rest, '--change'),
+      answers: answer ? [answer] : undefined,
+      decisionTitle: parseFlagValue(rest, '--decision-title'),
+      decisionSummary: parseFlagValue(rest, '--decision-summary'),
+      outPath: parseFlagValue(rest, '--out'),
+    });
+    console.log(JSON.stringify(out, null, 2));
+    return 0;
+  }
+
+  if (cmd === 'survey') {
+    const verifyPath = parseFlagValue(rest, '--verify');
+    if (verifyPath) {
+      const res = await verifySurveyAnchors(repoRoot, verifyPath);
+      console.log(JSON.stringify(res, null, 2));
+      return res.ok ? 0 : 1;
+    }
+    const pos = collectPositionalArgs(rest, VALUE_FLAGS);
+    const out = await runSurvey(repoRoot, pos, {
+      changeId: parseFlagValue(rest, '--change'),
+      outPath: parseFlagValue(rest, '--out'),
+    });
+    console.log(JSON.stringify(out, null, 2));
+    return 0;
+  }
+
+  if (cmd === 'checkpoint') {
+    const out = runCheckpoint(repoRoot, {
+      changeId: parseFlagValue(rest, '--change'),
+      summary: parseFlagValue(rest, '--summary'),
+      outPath: parseFlagValue(rest, '--out'),
+    });
+    console.log(JSON.stringify(out, null, 2));
+    return 0;
+  }
+
+  if (cmd === 'spec-lint') {
+    const res = runSpecLint(repoRoot);
+    console.log(JSON.stringify(res, null, 2));
+    return res.ok ? 0 : 1;
+  }
+
+  if (cmd === 'drift-check') {
+    const res = runDriftCheck(repoRoot, {
+      base: parseFlagValue(rest, '--base'),
+      head: parseFlagValue(rest, '--head'),
+      lane: parseFlagValue(rest, '--lane') as LaneId | undefined,
+      staged: rest.includes('--staged'),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return res.ok ? 0 : 1;
+  }
+
+  if (cmd === 'spec-coverage') {
+    const res = runSpecCoverage(repoRoot);
+    console.log(JSON.stringify(res, null, 2));
+    return res.ok ? 0 : 1;
+  }
+
+  if (cmd === 'deps-exist') {
+    const res = await runDepsExistGate(repoRoot, {
+      base: parseFlagValue(rest, '--base'),
+      head: parseFlagValue(rest, '--head'),
+      all: rest.includes('--all'),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return res.ok ? 0 : 1;
+  }
+
+  if (cmd === 'gates') {
+    const lane = (parseFlagValue(rest, '--lane') as LaneId | undefined) ?? 'broad';
+    const res = await runStackGates(repoRoot, {
+      lane,
+      dryRun: rest.includes('--dry-run'),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return res.ok ? 0 : 1;
+  }
+
   if (cmd === 'audit') {
     const res = await runAudit(repoRoot, {
       changeId: parseFlagValue(rest, '--change'),
       diffPath: parseFlagValue(rest, '--diff'),
       criteriaPath: parseFlagValue(rest, '--criteria'),
+      logPath: parseFlagValue(rest, '--log'),
+      builderHarness: parseFlagValue(rest, '--builder-harness'),
+      crossFamily: rest.includes('--cross-family'),
+      requireCrossFamily: rest.includes('--require-cross-family'),
       outPath: parseFlagValue(rest, '--out'),
     });
     console.log(JSON.stringify(res, null, 2));
@@ -465,6 +597,7 @@ export async function runCli(argv: string[]): Promise<number> {
         until: parseFlagValue(rest, '--until') as PhaseId | undefined,
         resume: resumeId,
         dryRun: rest.includes('--dry-run'),
+        overrideEnforcement: rest.includes('--override-enforcement'),
         files: filesArg ? filesArg.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
       });
       console.log(JSON.stringify(plan, null, 2));

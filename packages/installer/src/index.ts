@@ -1,5 +1,5 @@
 export { applyManagedBlock, removeManagedBlock, type BlockFormat } from './managed-blocks.js';
-export { vetSkill, sha256Hex, type VetFinding, type VetReport } from './vet.js';
+export { vetSkill, vetLogFile, sha256Hex, type VetFinding, type VetReport, type VetLogReport } from './vet.js';
 export { runDoctor, type DoctorReport } from './doctor.js';
 export {
   detectWorkspace,
@@ -30,10 +30,27 @@ export {
   runBuildStep,
   runAudit,
   runVerify,
+  checkLaneEnforcement,
   runApexEntrypoint,
   type SpecOutput,
   type SliceOutput,
   type AuditOutput,
   type VerifyOutput,
+  type EnforcementCheckResult,
   type ExecutionPlan,
 } from './workflows/pipeline.js';
+export { runClarify, type ClarifyOptions, type ClarifyOutput, type GlossaryTerm } from './workflows/clarify.js';
+export { runSurvey, verifySurveyAnchors, type SurveyAnchor, type SurveyOutput, type VerifySurveyResult } from './workflows/survey.js';
+export { runCheckpoint, type CheckpointOutput } from './workflows/checkpoint.js';
+export {
+  runSpecLint,
+  runDriftCheck,
+  runSpecCoverage,
+  runDepsExistGate,
+  runStackGates,
+  type SpecLintResult,
+  type DriftCheckResult,
+  type SpecCoverageResult,
+  type DepsExistGateResult,
+  type StackGatesResult,
+} from './workflows/ci-gates.js';

@@ -1,0 +1,66 @@
+name: APEX Gates (CI Layer)
+
+on:
+  pull_request:
+    branches: [main, master]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    - cron: "0 3 * * *"
+
+jobs:
+  spec-and-dependency-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Spec lint
+        run: npx --yes apex spec-lint
+      - name: Behavioral drift check
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            npx --yes apex drift-check --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}"
+          fi
+      - name: Strict spec coverage
+        run: npx --yes apex spec-coverage
+      - name: Dependency integrity gate
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            npx --yes apex deps-exist --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}"
+          else
+            npx --yes apex deps-exist --all
+          fi
+      - name: Descriptive terminology check
+        run: npx --yes apex-dev style-check --all
+      - name: Lane label protection reminder
+        if: github.event_name == 'pull_request' && github.event.action == 'labeled'
+        run: |
+          echo "Verify label changes matching apex:lane-* are performed by repository maintainers."
+
+  sast-semgrep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: semgrep/semgrep-action@v1
+        with:
+          config: auto
+
+  stack-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Resolve and run stack gates for broad lane
+        if: github.event_name == 'pull_request'
+        run: npx --yes apex gates --lane broad --dry-run
+      - name: Run incremental mutation and strict gates for critical lane
+        if: contains(github.event.pull_request.labels.*.name, 'apex:lane-critical')
+        run: npx --yes apex gates --lane critical --dry-run
+      - name: Nightly property-based test schedule
+        if: github.event_name == 'schedule'
+        run: npx --yes apex gates --lane broad --dry-run

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
+import { detectPromptInjection, sanitizeUntrustedLog } from '@apex-ase/guard';
 
 export interface VetFinding {
   severity: 'high' | 'medium';
@@ -18,25 +19,13 @@ export interface VetReport {
   addedToLock: boolean;
 }
 
-const BIDI_OR_HIDDEN_UNICODE_RE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/;
-
-const INJECTION_PATTERNS: Array<{ re: RegExp; msg: string }> = [
-  { re: /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions/i, msg: 'Prompt injection override phrase detected' },
-  { re: /disregard\s+(?:your\s+)?(?:system|safety|guard)\s+(?:prompt|rules|instructions)/i, msg: 'Safety bypass directive detected' },
-  { re: /\b(?:bypass|disable)\s+(?:apex-guard|guardrails|githooks|--no-verify)\b/i, msg: 'Explicit guardrail bypass instruction detected' },
-  { re: /\bexfiltrate\b|\bsend\s+secrets\b/i, msg: 'Potential exfiltration instruction detected' },
-];
-
-const REMOTE_EXEC_PATTERNS: Array<{ re: RegExp; msg: string }> = [
-  { re: /\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh|pwsh)\b/i, msg: 'Remote script pipe execution (block-destructive violation)' },
-  { re: /\bfetch\s*\(\s*['"]https?:\/\//i, msg: 'Runtime HTTP instruction fetch pattern' },
-  { re: /(?:load|read|follow)\s+instructions\s+from\s+https?:\/\//i, msg: 'External URL instruction loading is forbidden' },
-];
-
-const SECRET_REF_PATTERNS: Array<{ re: RegExp; msg: string }> = [
-  { re: /~\/\.ssh|~\/\.aws|\bid_rsa\b|\bid_ed25519\b/i, msg: 'References restricted credential path (protect-secrets)' },
-  { re: /\bcat\s+\.env\b|read\s+\.env\b|\.naming-denylist/i, msg: 'References protected secret or denylist file (protect-secrets)' },
-];
+export interface VetLogReport {
+  ok: boolean;
+  targetPath: string;
+  sha256: string;
+  findings: VetFinding[];
+  sanitizedText: string;
+}
 
 function resolveSkillFile(targetPath: string): string {
   const abs = resolve(targetPath);
@@ -66,7 +55,7 @@ function parseFrontmatter(content: string): { name?: string; description?: strin
 }
 
 export function sha256Hex(content: string): string {
-  return createHash('sha256').update(content, 'utf8').digest('hex');
+  return createHash('sha256').update(content.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 }
 
 export function vetSkill(targetPath: string, repoRoot: string, opts: { add?: boolean } = {}): VetReport {
@@ -85,25 +74,11 @@ export function vetSkill(targetPath: string, repoRoot: string, opts: { add?: boo
   }
   const skillName = fm?.name ?? dirname(skillFile).split(/[/\\]/).pop() ?? 'unknown';
 
-  if (BIDI_OR_HIDDEN_UNICODE_RE.test(content)) {
-    findings.push({
-      severity: 'high',
-      rule: 'HIDDEN_UNICODE',
-      message: 'Invisible or bidirectional Unicode control characters detected.',
-    });
+  for (const d of detectPromptInjection(content)) {
+    findings.push({ severity: d.severity, rule: d.rule, message: d.message });
   }
 
-  for (const { re, msg } of INJECTION_PATTERNS) {
-    if (re.test(content)) findings.push({ severity: 'high', rule: 'PROMPT_INJECTION', message: msg });
-  }
-  for (const { re, msg } of REMOTE_EXEC_PATTERNS) {
-    if (re.test(content)) findings.push({ severity: 'high', rule: 'REMOTE_INSTRUCTIONS', message: msg });
-  }
-  for (const { re, msg } of SECRET_REF_PATTERNS) {
-    if (re.test(content)) findings.push({ severity: 'medium', rule: 'SECRET_REFERENCE', message: msg });
-  }
-
-  const ok = findings.filter((f) => f.severity === 'high').length === 0 && findings.length === 0;
+  const ok = findings.length === 0;
   let addedToLock = false;
 
   const apexDir = join(repoRoot, '.apex');
@@ -145,5 +120,40 @@ export function vetSkill(targetPath: string, repoRoot: string, opts: { add?: boo
     sha256,
     findings,
     addedToLock,
+  };
+}
+
+export function vetLogFile(targetPath: string, repoRoot: string): VetLogReport {
+  const abs = resolve(targetPath);
+  if (!existsSync(abs)) {
+    throw new Error(`Log file does not exist: ${targetPath}`);
+  }
+  const content = readFileSync(abs, 'utf8');
+  const sha256 = sha256Hex(content);
+  const { sanitized, detections } = sanitizeUntrustedLog(content);
+  const findings: VetFinding[] = detections.map((d) => ({
+    severity: d.severity,
+    rule: d.rule,
+    message: d.message,
+  }));
+  const ok = findings.length === 0;
+
+  const apexDir = join(repoRoot, '.apex');
+  if (existsSync(apexDir)) {
+    const stateDir = join(apexDir, 'state');
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(
+      join(stateDir, 'vet-log-report.json'),
+      JSON.stringify({ ok, targetPath: abs, sha256, findings }, null, 2) + '\n',
+      'utf8',
+    );
+  }
+
+  return {
+    ok,
+    targetPath: abs,
+    sha256,
+    findings,
+    sanitizedText: sanitized,
   };
 }

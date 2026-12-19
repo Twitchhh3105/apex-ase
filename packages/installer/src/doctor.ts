@@ -56,6 +56,7 @@ const TOOL_ACTIVE_RULES = new Set([
   'finish-gate',
   'budget-breaker',
   'real-dependencies',
+  'lane-escalation',
   'phase-gate',
 ]);
 
@@ -65,6 +66,7 @@ const GIT_AND_CI_ACTIVE_RULES = new Set([
   'protect-secrets',
   'test-integrity',
   'real-dependencies',
+  'lane-escalation',
 ]);
 
 function estimateTokens(text: string): number {

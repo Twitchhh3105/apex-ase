@@ -1,11 +1,37 @@
 stages:
-  - verify
+  - guard
+  - spec-gates
+  - stack-gates
+  - sast
 
 apex_guard_ci:
-  stage: verify
-  image: node:20
+  stage: guard
+  image: node:24-slim
+  variables:
+    GIT_DEPTH: "0"
   script:
-    - npx --yes apex-guard --ci
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - npx --yes apex-guard --ci --base "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-HEAD~1}" --head "${CI_COMMIT_SHA:-HEAD}"
+
+apex_spec_gates:
+  stage: spec-gates
+  image: node:24-slim
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - npx --yes apex spec-lint
+    - npx --yes apex drift-check --base "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-HEAD~1}" --head "${CI_COMMIT_SHA:-HEAD}"
+    - npx --yes apex spec-coverage
+    - npx --yes apex deps-exist --base "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-HEAD~1}" --head "${CI_COMMIT_SHA:-HEAD}"
+    - npx --yes apex-dev style-check --all
+
+apex_stack_gates:
+  stage: stack-gates
+  image: node:24-slim
+  script:
+    - npx --yes apex gates --lane broad --dry-run
+
+apex_sast_semgrep:
+  stage: sast
+  image: semgrep/semgrep:latest
+  script:
+    - semgrep scan --config auto --error

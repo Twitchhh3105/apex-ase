@@ -8,6 +8,12 @@ skills:
   - name: "apex-route"
     group: "routing"
     standalone: true
+  - name: "apex-clarify"
+    group: "spec-and-ledger"
+    standalone: true
+  - name: "apex-survey"
+    group: "context"
+    standalone: true
   - name: "apex-spec"
     group: "spec-and-ledger"
     standalone: true
@@ -22,6 +28,9 @@ skills:
     standalone: true
   - name: "apex-audit"
     group: "verification"
+    standalone: true
+  - name: "apex-checkpoint"
+    group: "context"
     standalone: true
   - name: "apex-doctor"
     group: "all"

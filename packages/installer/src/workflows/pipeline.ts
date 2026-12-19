@@ -3,11 +3,15 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import {
+  discoverPlugins,
   evaluateGuardEventAsync,
   openLedger,
+  sanitizeUntrustedLog,
   type GuardEvent,
+  type HeadlessRun,
   type LaneId,
   type PhaseId,
+  type ProbeResult,
 } from '@apex-ase/guard';
 import { sha256Hex } from '../vet.js';
 import { isModuleEnabled } from './modules.js';
@@ -31,7 +35,16 @@ export interface AuditOutput {
   changeId?: string;
   reasons: string[];
   guardRule?: string;
+  auditorHarness?: string;
+  crossFamilyUsed?: boolean;
   outFile: string;
+}
+
+export interface EnforcementCheckResult {
+  ok: boolean;
+  level: 'tool' | 'git' | 'none';
+  overridden: boolean;
+  reason: string;
 }
 
 export interface VerifyOutput {
@@ -55,6 +68,8 @@ export interface ExecutionPlan {
   until?: PhaseId;
   resumed: boolean;
   executedPhases: PhaseId[];
+  enforcement?: EnforcementCheckResult;
+  warnings?: string[];
 }
 
 function slugifyChangeId(request: string): string {
@@ -342,12 +357,26 @@ export function runBuildStep(
 
 export async function runAudit(
   repoRoot: string,
-  opts: { changeId?: string; diffPath?: string; criteriaPath?: string; outPath?: string } = {},
+  opts: {
+    changeId?: string;
+    diffPath?: string;
+    criteriaPath?: string;
+    outPath?: string;
+    logPath?: string;
+    builderHarness?: string;
+    crossFamily?: boolean;
+    requireCrossFamily?: boolean;
+    model?: string;
+    kitRoot?: string;
+    headlessOverride?: (harnessId: string, prompt: string) => Promise<HeadlessRun>;
+  } = {},
 ): Promise<AuditOutput> {
   // Independent read-only auditor defaults to fail unless checks prove clean.
   const reasons: string[] = [];
   let verdict: 'pass' | 'fail' = 'fail';
   let guardRule: string | undefined;
+  let auditorHarness: string | undefined;
+  let crossFamilyUsed = false;
 
   let diffText = '';
   if (opts.diffPath) {
@@ -362,6 +391,19 @@ export async function runAudit(
       }
     } catch {
       diffText = '';
+    }
+  }
+
+  let sanitizedLog = '';
+  if (opts.logPath) {
+    const logAbs = join(repoRoot, opts.logPath);
+    if (existsSync(logAbs)) {
+      const logClean = sanitizeUntrustedLog(readFileSync(logAbs, 'utf8'));
+      sanitizedLog = logClean.sanitized;
+      if (logClean.detections.length > 0) {
+        reasons.push(`Prompt injection detected in audit log context (${logClean.detections[0].rule}): ${logClean.detections[0].message}`);
+        guardRule = 'block-destructive';
+      }
     }
   }
 
@@ -391,6 +433,61 @@ export async function runAudit(
     if (!existsSync(critAbs)) reasons.push(`Criteria file missing: ${opts.criteriaPath}`);
   }
 
+  // Optional / required cross-family headless audit pass
+  if ((opts.crossFamily || opts.requireCrossFamily || opts.headlessOverride) && reasons.length === 0) {
+    const builder =
+      opts.builderHarness ??
+      (existsSync(join(repoRoot, '.claude', 'settings.json')) ? 'claude-code' : 'antigravity');
+    const targetHarness = builder === 'claude-code' ? 'antigravity' : 'claude-code';
+    auditorHarness = targetHarness;
+
+    const prompt = [
+      'You are an independent read-only auditor. Default to fail unless all checks pass.',
+      'Return strict JSON only: {"verdict":"pass"|"fail","reasons":["..."]}.',
+      'Diff:',
+      sanitizeUntrustedLog(diffText).sanitized,
+      sanitizedLog ? `Sanitized log context:\n${sanitizedLog}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      let run: HeadlessRun;
+      if (opts.headlessOverride) {
+        run = await opts.headlessOverride(targetHarness, prompt);
+      } else {
+        const { adapters } = await discoverPlugins(opts.kitRoot ?? repoRoot);
+        const other = adapters.find((a) => a.id === targetHarness);
+        if (!other) {
+          throw new Error(`Complementary auditor harness '${targetHarness}' not installed.`);
+        }
+        run = await other.headless(prompt, { cwd: repoRoot, readOnly: true, model: opts.model });
+      }
+
+      crossFamilyUsed = true;
+      if (run.exitCode !== 0) {
+        reasons.push(`Cross-family auditor (${targetHarness}) exited with code ${run.exitCode}.`);
+      } else {
+        const parsed = JSON.parse(run.stdout.trim()) as { verdict?: unknown; reasons?: unknown };
+        if (parsed.verdict === 'pass') {
+          // clean pass from complementary harness
+        } else if (parsed.verdict === 'fail') {
+          const rList = Array.isArray(parsed.reasons)
+            ? parsed.reasons.filter((x): x is string => typeof x === 'string')
+            : ['Cross-family auditor returned fail verdict.'];
+          reasons.push(...rList);
+        } else {
+          reasons.push('Cross-family auditor returned invalid verdict JSON (default fail).');
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (opts.requireCrossFamily || opts.headlessOverride) {
+        reasons.push(`Cross-family auditor (${targetHarness}) failed closed: ${msg}`);
+      }
+    }
+  }
+
   if (reasons.length === 0) {
     verdict = 'pass';
   }
@@ -404,7 +501,19 @@ export async function runAudit(
   mkdirSync(dirname(outAbs), { recursive: true });
   writeFileSync(
     outAbs,
-    JSON.stringify({ verdict, changeId: opts.changeId, reasons, guardRule, auditedAt: new Date().toISOString() }, null, 2) + '\n',
+    JSON.stringify(
+      {
+        verdict,
+        changeId: opts.changeId,
+        reasons,
+        guardRule,
+        auditorHarness,
+        crossFamilyUsed,
+        auditedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    ) + '\n',
     'utf8',
   );
 
@@ -421,7 +530,7 @@ export async function runAudit(
               task_id: taskId,
               criterion: 'independent-audit',
               status: 'pass',
-              command: 'apex audit',
+              command: crossFamilyUsed ? `apex audit --cross-family (${auditorHarness})` : 'apex audit',
               exit_code: 0,
               log_path: outRel,
               audit_run_id: `aud-${Date.now()}`,
@@ -436,7 +545,7 @@ export async function runAudit(
     }
   }
 
-  return { verdict, changeId: opts.changeId, reasons, guardRule, outFile: outRel };
+  return { verdict, changeId: opts.changeId, reasons, guardRule, auditorHarness, crossFamilyUsed, outFile: outRel };
 }
 
 export type CommandExecFn = (cmd: string, cwd: string) => number;
@@ -537,6 +646,56 @@ export function runVerify(
   return { ok, fast: Boolean(opts.fast), executed, escalatedLane };
 }
 
+export function checkLaneEnforcement(
+  repoRoot: string,
+  lane: LaneId,
+  opts: { overrideEnforcement?: boolean; reason?: string } = {},
+): EnforcementCheckResult {
+  const gitActive =
+    existsSync(join(repoRoot, '.apex', 'githooks', 'pre-commit')) &&
+    existsSync(join(repoRoot, '.apex', 'githooks', 'pre-push'));
+
+  let hasVerifiedTool = false;
+  const enfPath = join(repoRoot, '.apex', 'state', 'enforcement.json');
+  if (existsSync(enfPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(enfPath, 'utf8')) as { probes?: ProbeResult[] };
+      hasVerifiedTool = Array.isArray(parsed.probes) && parsed.probes.some((p) => p.liveEnforcement === 'verified');
+    } catch {
+      hasVerifiedTool = false;
+    }
+  }
+
+  const level: 'tool' | 'git' | 'none' = hasVerifiedTool ? 'tool' : gitActive ? 'git' : 'none';
+
+  if (lane === 'broad' && !gitActive) {
+    if (opts.overrideEnforcement && opts.reason?.trim()) {
+      return { ok: true, level, overridden: true, reason: `Override recorded: ${opts.reason.trim()}` };
+    }
+    return {
+      ok: false,
+      level,
+      overridden: false,
+      reason: "Lane 'broad' requires at least the Git enforcement layer (.apex/githooks).",
+    };
+  }
+
+  if (lane === 'critical' && !hasVerifiedTool) {
+    if (opts.overrideEnforcement && opts.reason?.trim()) {
+      return { ok: true, level, overridden: true, reason: `Override recorded: ${opts.reason.trim()}` };
+    }
+    return {
+      ok: false,
+      level,
+      overridden: false,
+      reason:
+        "Lane 'critical' requires a verified tool-layer probe in .apex/state/enforcement.json (or --override-enforcement with --reason).",
+    };
+  }
+
+  return { ok: true, level, overridden: false, reason: `Enforcement level '${level}' satisfies lane '${lane}'.` };
+}
+
 export function runApexEntrypoint(
   repoRoot: string,
   request: string,
@@ -547,6 +706,7 @@ export function runApexEntrypoint(
     resume?: string;
     dryRun?: boolean;
     files?: string[];
+    overrideEnforcement?: boolean;
   } = {},
 ): ExecutionPlan {
   const resumed = Boolean(opts.resume);
@@ -580,6 +740,18 @@ export function runApexEntrypoint(
   }
 
   const lane = route.lane;
+  const enforcement = checkLaneEnforcement(repoRoot, lane, {
+    overrideEnforcement: opts.overrideEnforcement,
+    reason: opts.reason,
+  });
+  const warnings: string[] = [];
+  if (!opts.dryRun && !enforcement.ok) {
+    throw new Error(enforcement.reason);
+  }
+  if (!enforcement.ok || enforcement.overridden) {
+    warnings.push(enforcement.reason);
+  }
+
   const optionalModules = ['clarify', 'survey', 'pbt', 'mutation', 'parallel', 'memory'];
   const enabled: string[] = [];
   const skipped: Array<{ name: string; reason: string }> = [];
@@ -593,25 +765,76 @@ export function runApexEntrypoint(
   const skills =
     lane === 'tiny'
       ? ['apex-route', 'apex-build']
-      : ['apex-route', ...(enabled.includes('clarify') ? ['apex-clarify'] : []), 'apex-spec', 'apex-lock', 'apex-slice', 'apex-build', 'apex-audit'];
+      : lane === 'focused'
+        ? ['apex-route', ...(enabled.includes('clarify') ? ['apex-clarify'] : []), 'apex-spec', 'apex-lock', 'apex-slice', 'apex-build', 'apex-audit']
+        : lane === 'broad'
+          ? ['apex-route', ...(enabled.includes('clarify') ? ['apex-clarify'] : []), 'apex-spec', 'apex-lock', 'apex-slice', 'apex-build', 'apex-audit', 'apex-checkpoint']
+          : [
+              'apex-route',
+              ...(enabled.includes('survey') ? ['apex-survey'] : []),
+              ...(enabled.includes('clarify') ? ['apex-clarify'] : []),
+              'apex-spec',
+              'apex-lock',
+              'apex-slice',
+              'apex-build',
+              'apex-audit',
+              'apex-checkpoint',
+            ];
 
   const gates =
     lane === 'tiny'
       ? ['block-destructive', 'protect-config', 'protect-secrets', 'finish-gate', 'budget-breaker', 'verify:fast']
-      : [
-          'block-destructive',
-          'protect-config',
-          'protect-secrets',
-          'test-integrity',
-          'finish-gate',
-          'budget-breaker',
-          'real-dependencies',
-          'phase-gate',
-          'tdd',
-          'audit',
-        ];
+      : lane === 'focused'
+        ? [
+            'block-destructive',
+            'protect-config',
+            'protect-secrets',
+            'test-integrity',
+            'finish-gate',
+            'budget-breaker',
+            'real-dependencies',
+            'lane-escalation',
+            'phase-gate',
+            'tdd',
+            'audit',
+          ]
+        : lane === 'broad'
+          ? [
+              'block-destructive',
+              'protect-config',
+              'protect-secrets',
+              'test-integrity',
+              'finish-gate',
+              'budget-breaker',
+              'real-dependencies',
+              'lane-escalation',
+              'phase-gate',
+              'tdd',
+              'audit-cross-family',
+              'contract',
+              'pbt',
+              'arch',
+            ]
+          : [
+              'block-destructive',
+              'protect-config',
+              'protect-secrets',
+              'test-integrity',
+              'finish-gate',
+              'budget-breaker',
+              'real-dependencies',
+              'lane-escalation',
+              'phase-gate',
+              'tdd',
+              'audit-cross-family',
+              'contract',
+              'pbt',
+              'arch-strict',
+              'mutation-incremental',
+              'sast',
+            ];
 
-  const humanGates = lane === 'tiny' ? 0 : lane === 'focused' ? 1 : 2;
+  const humanGates = lane === 'tiny' ? 0 : lane === 'focused' ? 1 : lane === 'broad' ? 1 : 2;
   const executedPhases: PhaseId[] = [];
 
   if (!opts.dryRun) {
@@ -627,7 +850,7 @@ export function runApexEntrypoint(
           route_json: JSON.stringify(route),
           harness: existsSync(join(repoRoot, '.claude', 'settings.json')) ? 'claude-code' : 'antigravity',
           surface: 'cli',
-          enforcement_level: existsSync(join(repoRoot, '.apex', 'githooks', 'pre-commit')) ? 'git' : 'none',
+          enforcement_level: enforcement.overridden ? `override:${enforcement.level}:${opts.reason?.trim()}` : enforcement.level,
         });
         executedPhases.push('routed');
       } else {
@@ -670,5 +893,7 @@ export function runApexEntrypoint(
     until: opts.until,
     resumed,
     executedPhases,
+    enforcement,
+    warnings: warnings.length > 0 ? warnings : undefined,
   };
 }

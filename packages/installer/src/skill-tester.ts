@@ -6,8 +6,11 @@ import { parse as parseYaml } from 'yaml';
 import { runDoctor } from './doctor.js';
 import { installApex, resolveKitRoot } from './installer.js';
 import { vetSkill } from './vet.js';
+import { runCheckpoint } from './workflows/checkpoint.js';
+import { runClarify } from './workflows/clarify.js';
 import { routeRequest } from './workflows/router.js';
 import { createSpec, lockCriteria, runAudit, runBuildStep, sliceSpec } from './workflows/pipeline.js';
+import { runSurvey, verifySurveyAnchors } from './workflows/survey.js';
 
 export interface SkillContractCheck {
   name: string;
@@ -213,6 +216,30 @@ export async function testSkillsStandalone(options: {
             const res = await runAudit(skillRepo, { diffPath: 'sample.diff' });
             if (!existsSync(join(skillRepo, res.outFile)) || res.verdict !== 'pass') {
               errors.push('Standalone apex-audit failed to produce valid audit.json');
+            } else {
+              standaloneVerified = true;
+            }
+          } else if (entry.name === 'apex-clarify') {
+            const res = runClarify(skillRepo, 'Add session timeout handling');
+            if (!existsSync(join(skillRepo, res.outFile)) || !res.question) {
+              errors.push('Standalone apex-clarify failed to produce clarify.md');
+            } else {
+              standaloneVerified = true;
+            }
+          } else if (entry.name === 'apex-survey') {
+            mkdirSync(join(skillRepo, 'src'), { recursive: true });
+            writeFileSync(join(skillRepo, 'src', 'sample.ts'), 'export function ping(): string { return "ok"; }\n', 'utf8');
+            const res = await runSurvey(skillRepo, ['src'], { kitRoot });
+            const verified = await verifySurveyAnchors(skillRepo, res.outFile, { kitRoot });
+            if (!existsSync(join(skillRepo, res.outFile)) || !verified.ok || verified.verifiedCount < 1) {
+              errors.push('Standalone apex-survey failed to produce verified path:symbol anchors');
+            } else {
+              standaloneVerified = true;
+            }
+          } else if (entry.name === 'apex-checkpoint') {
+            const res = runCheckpoint(skillRepo, { summary: 'Standalone handoff ready' });
+            if (!existsSync(join(skillRepo, res.outFile))) {
+              errors.push('Standalone apex-checkpoint failed to produce checkpoint.md');
             } else {
               standaloneVerified = true;
             }

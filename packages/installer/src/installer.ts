@@ -31,6 +31,7 @@ export interface InstallOptions {
   dryRun?: boolean;
   harnesses?: string[];
   stacks?: string[];
+  ci?: 'github' | 'gitlab' | 'both';
   genericCommands?: {
     format?: string;
     typecheck?: string;
@@ -364,11 +365,28 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
   }
 
   // CI enforcement workflow (required invariant floor across all profiles)
-  plannedChanges.push({
-    path: '.github/workflows/apex-guard.yml',
-    action: 'upsert',
-    content: readTemplate(kitRoot, 'ci/github/apex-guard.yml'),
-  });
+  const ciChoice = options.ci ?? 'github';
+  if (ciChoice === 'github' || ciChoice === 'both') {
+    plannedChanges.push({
+      path: '.github/workflows/apex-guard.yml',
+      action: 'upsert',
+      content: readTemplate(kitRoot, 'ci/github/apex-guard.yml'),
+    });
+    if (profile === 'standard' || profile === 'full') {
+      plannedChanges.push({
+        path: '.github/workflows/apex-gates.yml',
+        action: 'upsert',
+        content: readTemplate(kitRoot, 'ci/github/apex-gates.yml'),
+      });
+    }
+  }
+  if (ciChoice === 'gitlab' || ciChoice === 'both' || existsSync(join(repoRoot, '.gitlab-ci.yml'))) {
+    plannedChanges.push({
+      path: '.gitlab-ci.yml',
+      action: 'upsert',
+      content: readTemplate(kitRoot, 'ci/gitlab/apex-guard.yml'),
+    });
+  }
 
   // Build skills-lock.json deterministically from skill file contents
   const skillsLockObj: {

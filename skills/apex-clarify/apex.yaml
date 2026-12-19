@@ -1,0 +1,18 @@
+name: apex-clarify
+group: spec-and-ledger
+standalone: true
+inputs:
+  - name: request
+    required: true
+    fallback: Use the user message describing the change or ambiguity directly
+  - name: answers
+    required: false
+    fallback: Start with the first clarifying question and wait for the user response
+outputs:
+  - path: .apex/state/clarify.md
+    format: markdown
+    description: Focused single-question clarification record (or changes/<change>/clarify.md in pipeline mode)
+fallbacks:
+  noLedger: Write clarification notes to .apex/state/clarify.md and skip ledger phase updates
+  noLsp: Rely on repository docs and direct file reads when checking existing terminology
+  noSecondHarness: Run directly in the active session with the user answering one question per turn

@@ -1,0 +1,18 @@
+name: apex-checkpoint
+group: context
+standalone: true
+inputs:
+  - name: change
+    required: false
+    fallback: Save a standalone checkpoint summarizing the current directory state
+  - name: summary
+    required: false
+    fallback: Derive summary strictly from ledger tasks, evidence, and sanitized failure traces
+outputs:
+  - path: .apex/state/checkpoint.md
+    format: markdown
+    description: Sanitized handoff checkpoint (or changes/<change>/checkpoint.md in pipeline mode)
+fallbacks:
+  noLedger: Emit a standalone markdown checkpoint without task or evidence rows
+  noLsp: Use ledger records and plain text files only
+  noSecondHarness: Write directly to disk so any harness can resume from the same file
