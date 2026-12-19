@@ -35,6 +35,7 @@ describe('style-check', () => {
     const casePhrase = tok('Ca', ' ', '(', 'f', ')');
     const reqTag = tok('REQ', '-', '001');
     const adrTag = tok('ADR', '-', '0001');
+    const waveTag = tok('Wave', ' ', '1');
 
     writeFileSync(
       join(dir, 'notes.md'),
@@ -48,6 +49,7 @@ describe('style-check', () => {
         `test ${casePhrase}`,
         `tag @${reqTag}`,
         `decision ${adrTag}`,
+        `release ${waveTag}`,
       ].join('\n'),
       'utf8',
     );
@@ -66,6 +68,7 @@ describe('style-check', () => {
     expect(rules.has('numbered-requirement-tag')).toBe(true);
     expect(rules.has('numbered-decision-record')).toBe(true);
     expect(rules.has('guard-rule-filename')).toBe(true);
+    expect(rules.has('numbered-wave-code')).toBe(true);
   });
 
   it('allows legitimate allowlisted phrases while catching real violations on the same line', () => {

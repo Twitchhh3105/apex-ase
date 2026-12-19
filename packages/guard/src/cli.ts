@@ -1,10 +1,87 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { canPreCommitApproveConfig, verifyRangeProtectedSignatures } from './approvers.js';
-import type { GuardDecision, GuardEvent, GuardEventType } from './contracts.js';
+import type { GuardDecision, GuardEvent, GuardEventType, LaneId, PhaseId } from './contracts.js';
 import { evaluateGuardEventAsync } from './engine.js';
+import { openLedger } from './ledger.js';
 import { discoverAdapterById, discoverPlugins } from './plugin-loader.js';
 import { isProtectedPath } from './rules/protect-config.js';
+
+interface CommittedChangeState {
+  changeId: string;
+  lane: LaneId;
+  phase: PhaseId;
+  hasRedTest?: boolean;
+  evidence?: Array<{ criterion?: string; status?: string }>;
+  blocked?: boolean;
+  blockedReason?: string;
+}
+
+function loadCommittedChangeState(cwd: string, changeId?: string): CommittedChangeState | null {
+  const changesDir = join(cwd, 'changes');
+  if (!existsSync(changesDir)) return null;
+  try {
+    if (changeId) {
+      const p = join(changesDir, changeId, 'state.json');
+      if (existsSync(p)) {
+        return JSON.parse(readFileSync(p, 'utf8')) as CommittedChangeState;
+      }
+    }
+    const entries = readdirSync(changesDir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('_'));
+    let fallback: CommittedChangeState | null = null;
+    for (const entry of entries) {
+      const p = join(changesDir, entry.name, 'state.json');
+      if (!existsSync(p)) continue;
+      const parsed = JSON.parse(readFileSync(p, 'utf8')) as CommittedChangeState;
+      if (parsed?.changeId && parsed?.lane && parsed?.phase && parsed.phase !== 'landed') {
+        fallback = parsed;
+      }
+    }
+    return fallback;
+  } catch {
+    return null;
+  }
+}
+
+function loadLedgerChangeState(cwd: string, changeId?: string): CommittedChangeState | null {
+  const dbPath = join(cwd, '.apex', 'ledger.db');
+  if (!existsSync(dbPath)) return null;
+  try {
+    const ledger = openLedger(cwd);
+    try {
+      const target = changeId
+        ? ledger.getChange(changeId)
+        : ledger.listChanges().filter((c) => c.phase !== 'landed').pop();
+      if (!target) return null;
+      const evRows = ledger.listEvidenceForChange(target.id);
+      return {
+        changeId: target.id,
+        lane: target.lane,
+        phase: target.phase,
+        hasRedTest: ledger.hasRedTestEvidence(target.id),
+        evidence: evRows.map((r) => ({ criterion: r.criterion, status: r.status })),
+      };
+    } finally {
+      ledger.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+function getCurrentBranch(cwd: string): string | null {
+  try {
+    const b = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return b && b !== 'HEAD' ? b : null;
+  } catch {
+    return null;
+  }
+}
 
 function readStdinText(): string {
   try {
@@ -90,6 +167,9 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
   let hookKind: 'pre_commit' | 'pre_push' | 'commit_msg' = 'pre_commit';
   let baseRef: string | undefined;
   let headRef: string | undefined;
+  let laneFlag: LaneId | undefined;
+  let changeFlag: string | undefined;
+  let prLabelsFlag: string | undefined;
   let cwd = process.cwd();
 
   for (let i = 0; i < argv.length; i++) {
@@ -112,6 +192,12 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
       baseRef = argv[++i];
     } else if (arg === '--head') {
       headRef = argv[++i];
+    } else if (arg === '--lane') {
+      laneFlag = argv[++i] as LaneId;
+    } else if (arg === '--change') {
+      changeFlag = argv[++i];
+    } else if (arg === '--pr-labels') {
+      prLabelsFlag = argv[++i];
     } else if (arg === '--cwd') {
       cwd = argv[++i] ?? cwd;
     } else if (arg === '--json') {
@@ -243,11 +329,45 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
       if (approverVerified) evArgs.__apexVerifiedApproverSignature = true;
       if (criteriaApprovedBySigner) evArgs.criteriaApproved = true;
 
+      const prLabelsRaw = prLabelsFlag ?? (mode === 'ci' ? process.env.APEX_PR_LABELS : undefined);
+      const prLabels = prLabelsRaw
+        ? prLabelsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+        : undefined;
+      if (prLabels && prLabels.length > 0) evArgs.prLabels = prLabels;
+      if (laneFlag) evArgs.prLane = laneFlag;
+
+      const branch = getCurrentBranch(cwd);
+      if (branch) evArgs.branch = branch;
+
+      // Resolve active pipeline state from committed snapshot or local ledger rather than hardcoding standalone.
+      const stateSnapshot =
+        loadCommittedChangeState(cwd, changeFlag) ??
+        (mode === 'staged' ? loadLedgerChangeState(cwd, changeFlag) : null);
+
+      if (stateSnapshot) {
+        const evidenceItems = stateSnapshot.evidence ?? [];
+        const hasPass = evidenceItems.some((e) => e.status === 'pass');
+        const hasFail = evidenceItems.some((e) => e.status === 'fail');
+        evArgs.pipelineState = {
+          lane: stateSnapshot.lane,
+          phase: stateSnapshot.phase,
+          hasRedTest: Boolean(stateSnapshot.hasRedTest),
+          hasFailingEvidence: hasFail && !hasPass,
+        };
+        if (evidenceItems.length > 0) evArgs.evidence = evidenceItems;
+        if (stateSnapshot.blocked) {
+          evArgs.blocked = true;
+          evArgs.blocked_reason = stateSnapshot.blockedReason ?? 'Blocked state recorded in change snapshot.';
+        }
+      }
+
       const ev: GuardEvent = {
         source: mode === 'staged' ? `git:${hookKind}` : 'ci',
         event: mode === 'staged' ? hookKind : 'pre_push',
-        mode: 'standalone',
+        mode: stateSnapshot ? 'pipeline' : 'standalone',
         role: 'builder',
+        lane: laneFlag ?? stateSnapshot?.lane,
+        change: changeFlag ?? stateSnapshot?.changeId,
         tool: mode === 'staged' ? 'git_hook' : 'ci_check',
         args: evArgs,
         paths: files,

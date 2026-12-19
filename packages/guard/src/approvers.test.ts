@@ -3,7 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { canPreCommitApproveConfig, verifyCommitSignature, verifyRangeProtectedSignatures } from './approvers.js';
+import {
+  canPreCommitApproveConfig,
+  signPayloadWithSshKey,
+  verifyCommitSignature,
+  verifyDetachedPayloadSignature,
+  verifyRangeProtectedSignatures,
+} from './approvers.js';
 import { runGuardCli } from './cli.js';
 
 const tempDirs: string[] = [];
@@ -112,5 +118,28 @@ describe('signed configuration approval via .apex/approvers', () => {
     // Base ref .apex/approvers does NOT trust attacker's key -> CI must block
     const ciBlock = await runGuardCli(['--ci', '--base', baseSha, '--head', attackerSha, '--cwd', repo]);
     expect(ciBlock.exitCode).toBe(2);
+  });
+
+  it('verifies detached SSH signatures cryptographically for CLI approvals', () => {
+    const keyDir = makeTempDir('apex-detached-');
+    const trusted = generateSshKey(keyDir, 'trusted');
+    const untrusted = generateSshKey(keyDir, 'untrusted');
+    const { repo } = initRepoWithApprover(trusted.publicText);
+
+    const payload = 'apex:core-disable:test-integrity';
+
+    // Arbitrary string must be rejected
+    expect(verifyDetachedPayloadSignature(repo, payload, 'sig-abc', { principal: 'owner@apex.local' }).approved).toBe(false);
+
+    // Real SSH signature from an unregistered key must be rejected
+    const badSig = signPayloadWithSshKey(payload, untrusted.privateKey);
+    expect(verifyDetachedPayloadSignature(repo, payload, badSig, { principal: 'owner@apex.local' }).approved).toBe(false);
+
+    // Real SSH signature from a registered key must be accepted
+    const goodSig = signPayloadWithSshKey(payload, trusted.privateKey);
+    expect(verifyDetachedPayloadSignature(repo, payload, goodSig, { principal: 'owner@apex.local' }).approved).toBe(true);
+
+    // Tampered payload must be rejected even with a valid signature
+    expect(verifyDetachedPayloadSignature(repo, 'apex:core-disable:protect-config', goodSig, { principal: 'owner@apex.local' }).approved).toBe(false);
   });
 });

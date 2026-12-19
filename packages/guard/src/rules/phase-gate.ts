@@ -77,6 +77,15 @@ function loadPipelineSnapshot(event: GuardEvent): { snapshot?: PipelineSnapshot;
   }
 }
 
+function extractDiffPathsForPhaseGate(diff: string): string[] {
+  const out: string[] = [];
+  for (const line of diff.split(/\r?\n/)) {
+    const m = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    if (m) out.push(m[2]);
+  }
+  return out;
+}
+
 export function checkPhaseGate(event: GuardEvent): GuardDecision | null {
   // In standalone mode, phase-gate does not apply.
   if (event.mode !== 'pipeline') return null;
@@ -100,8 +109,15 @@ export function checkPhaseGate(event: GuardEvent): GuardDecision | null {
     }
   }
 
-  if (event.event === 'pre_tool' && WRITE_OR_EDIT_TOOLS.has(event.tool) && snapshot.lane !== 'tiny') {
-    const paths = extractTargetPaths(event).map((p) => p.replace(/\\/g, '/').replace(/^\.\//, ''));
+  const isMutatingTool = event.event === 'pre_tool' && WRITE_OR_EDIT_TOOLS.has(event.tool);
+  const isGitOrCiEvent = event.event === 'pre_commit' || event.event === 'pre_push' || event.source === 'ci';
+
+  if ((isMutatingTool || isGitOrCiEvent) && snapshot.lane !== 'tiny') {
+    const candidateSet = new Set<string>(extractTargetPaths(event));
+    if (typeof event.diff === 'string' && event.diff.trim().length > 0) {
+      for (const p of extractDiffPathsForPhaseGate(event.diff)) candidateSet.add(p);
+    }
+    const paths = [...candidateSet].map((p) => p.replace(/\\/g, '/').replace(/^\.\//, ''));
     const touchesProdCode = paths.some((p) => p.length > 0 && !NON_PROD_PATH_RE.test(p));
 
     if (touchesProdCode) {

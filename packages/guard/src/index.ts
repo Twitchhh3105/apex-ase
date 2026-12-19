@@ -30,6 +30,8 @@ export {
   canPreCommitApproveConfig,
   verifyCommitSignature,
   verifyRangeProtectedSignatures,
+  signPayloadWithSshKey,
+  verifyDetachedPayloadSignature,
   type ParsedApprovers,
   type ApprovalCheckResult,
 } from './approvers.js';

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -278,4 +278,130 @@ export function verifyRangeProtectedSignatures(
     approved: true,
     reason: `All ${commits.length} commit(s) touching protected paths carry valid approver signatures.`,
   };
+}
+
+export function signPayloadWithSshKey(
+  payload: string,
+  privateKeyPath: string,
+  namespace = 'apex-ase',
+): string {
+  const tmpDir = mkdtempSync(join(tmpdir(), 'apex-sign-'));
+  const dataFile = join(tmpDir, 'payload.txt');
+  const sigFile = `${dataFile}.sig`;
+  try {
+    writeFileSync(dataFile, payload, 'utf8');
+    execFileSync('ssh-keygen', ['-Y', 'sign', '-f', privateKeyPath, '-n', namespace, dataFile], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return readFileSync(sigFile, 'utf8').trim();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+function resolveSignatureText(signatureInput: string): string | null {
+  const trimmed = signatureInput.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('file:')) {
+    const filePath = trimmed.slice(5).trim();
+    if (!filePath || !existsSync(filePath)) return null;
+    return readFileSync(filePath, 'utf8').trim();
+  }
+  if (trimmed.includes('BEGIN SSH SIGNATURE')) {
+    return trimmed;
+  }
+  try {
+    const decoded = Buffer.from(trimmed, 'base64').toString('utf8').trim();
+    if (decoded.includes('BEGIN SSH SIGNATURE')) {
+      return decoded;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function verifyDetachedPayloadSignature(
+  repoRoot: string,
+  payload: string,
+  signatureInput: string,
+  opts: { principal?: string; namespace?: string } = {},
+): ApprovalCheckResult {
+  const sigText = resolveSignatureText(signatureInput);
+  if (!sigText) {
+    return {
+      approved: false,
+      reason: 'Signature is not a valid SSH detached signature (expected BEGIN SSH SIGNATURE block, base64, or file:<path>).',
+    };
+  }
+
+  let approversRaw = loadApproversAtRef(repoRoot, 'HEAD');
+  if (!approversRaw) {
+    const localApprovers = join(repoRoot, '.apex', 'approvers');
+    if (existsSync(localApprovers)) {
+      approversRaw = readFileSync(localApprovers, 'utf8');
+    }
+  }
+  if (!approversRaw) {
+    return {
+      approved: false,
+      reason: 'No .apex/approvers file available to verify signature.',
+    };
+  }
+
+  const parsed = parseApprovers(approversRaw);
+  if (parsed.sshLines.length === 0) {
+    return {
+      approved: false,
+      reason: '.apex/approvers contains no registered SSH signing keys.',
+    };
+  }
+
+  const principals = new Set<string>();
+  if (opts.principal?.trim()) principals.add(opts.principal.trim());
+  for (const line of parsed.sshLines) {
+    const first = line.split(/\s+/)[0];
+    if (first && !opts.principal?.trim()) principals.add(first);
+  }
+  if (principals.size === 0) {
+    return {
+      approved: false,
+      reason: 'No matching principal found in .apex/approvers.',
+    };
+  }
+
+  const namespace = opts.namespace ?? 'apex-ase';
+  const tmpDir = mkdtempSync(join(tmpdir(), 'apex-verify-'));
+  const signersFile = join(tmpDir, 'allowed_signers');
+  const sigFile = join(tmpDir, 'payload.sig');
+  try {
+    writeFileSync(signersFile, parsed.sshLines.join('\n') + '\n', 'utf8');
+    writeFileSync(sigFile, sigText + '\n', 'utf8');
+
+    for (const principal of principals) {
+      const res = spawnSync(
+        'ssh-keygen',
+        ['-Y', 'verify', '-f', signersFile, '-I', principal, '-n', namespace, '-s', sigFile],
+        {
+          input: payload,
+          encoding: 'utf8',
+        },
+      );
+      if (res.status === 0) {
+        return {
+          approved: true,
+          method: 'ssh',
+          reason: `SSH signature verified for principal '${principal}' against .apex/approvers.`,
+        };
+      }
+    }
+
+    return {
+      approved: false,
+      reason: 'Cryptographic SSH signature verification failed against .apex/approvers.',
+    };
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 }

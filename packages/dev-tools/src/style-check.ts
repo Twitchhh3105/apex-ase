@@ -141,6 +141,10 @@ const STYLE_RULES: StyleRule[] = [
     regex: /(?:^|\/)M[0-4]-(?:report|audit)\.md$/gi,
     checkFilename: true,
   },
+  {
+    id: 'numbered-wave-code',
+    regex: /\bwave\s+[0-9]+\b/gi,
+  },
 ];
 
 function escapeRegex(value: string): string {

@@ -1,9 +1,9 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import type { GuardDecision, GuardEvent, LaneId } from '../contracts.js';
 import { openLedger } from '../ledger.js';
-import { extractTargetPaths } from './protect-config.js';
+import { extractTargetPaths, isProtectedPath } from './protect-config.js';
 
 const READ_ONLY_TOOLS = new Set([
   'read_file',
@@ -17,6 +17,8 @@ const READ_ONLY_TOOLS = new Set([
   'view_file_outline',
   'view_code_item',
 ]);
+
+const VALID_LANES = new Set<LaneId>(['tiny', 'focused', 'broad', 'critical']);
 
 const DEFAULT_CRITICAL_PATHS = [
   '**/auth/**',
@@ -75,22 +77,93 @@ function loadRiskZoneGlobs(cwd: string): { criticalGlobs: string[]; error?: stri
   }
 }
 
-function resolveActiveLane(event: GuardEvent): LaneId | null {
-  if (event.lane) return event.lane;
-  const prLane = event.args?.prLane;
-  if (prLane === 'tiny' || prLane === 'focused' || prLane === 'broad' || prLane === 'critical') {
-    return prLane;
-  }
-  if (event.change && existsSync(join(event.cwd, '.apex', 'ledger.db'))) {
-    const ledger = openLedger(event.cwd);
-    try {
-      const ch = ledger.getChange(event.change);
-      if (ch) return ch.lane;
-    } finally {
-      ledger.close();
+function parseLaneFromLabels(rawLabels: unknown): LaneId | null {
+  const list = Array.isArray(rawLabels)
+    ? rawLabels.filter((x): x is string => typeof x === 'string')
+    : typeof rawLabels === 'string'
+      ? rawLabels.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+  const laneOrder: Record<LaneId, number> = { tiny: 0, focused: 1, broad: 2, critical: 3 };
+  let best: LaneId | null = null;
+  for (const label of list) {
+    const m = /^apex:lane-(tiny|focused|broad|critical)$/i.exec(label.trim());
+    if (m) {
+      const candidate = m[1].toLowerCase() as LaneId;
+      if (!best || laneOrder[candidate] > laneOrder[best]) best = candidate;
     }
   }
+  return best;
+}
+
+function parseLaneFromBranch(rawBranch: unknown): LaneId | null {
+  if (typeof rawBranch !== 'string') return null;
+  const trimmed = rawBranch.trim();
+  const m = /^(?:apex\/)?(tiny|focused|broad|critical)\//i.exec(trimmed);
+  if (m) return m[1].toLowerCase() as LaneId;
   return null;
+}
+
+function readLaneFromCommittedState(cwd: string, changeId?: string): LaneId | null {
+  const changesDir = join(cwd, 'changes');
+  if (!existsSync(changesDir)) return null;
+  try {
+    if (changeId) {
+      const p = join(changesDir, changeId, 'state.json');
+      if (existsSync(p)) {
+        const parsed = JSON.parse(readFileSync(p, 'utf8')) as { lane?: string };
+        if (parsed?.lane && VALID_LANES.has(parsed.lane as LaneId)) return parsed.lane as LaneId;
+      }
+    }
+    const entries = readdirSync(changesDir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('_'));
+    let fallback: LaneId | null = null;
+    for (const entry of entries) {
+      const p = join(changesDir, entry.name, 'state.json');
+      if (!existsSync(p)) continue;
+      const parsed = JSON.parse(readFileSync(p, 'utf8')) as { lane?: string; phase?: string };
+      if (parsed?.lane && VALID_LANES.has(parsed.lane as LaneId) && parsed.phase !== 'landed') {
+        fallback = parsed.lane as LaneId;
+      }
+    }
+    return fallback;
+  } catch {
+    return null;
+  }
+}
+
+function resolveActiveLane(event: GuardEvent): LaneId | null {
+  if (event.lane && VALID_LANES.has(event.lane)) return event.lane;
+
+  const prLane = event.args?.prLane;
+  if (typeof prLane === 'string' && VALID_LANES.has(prLane as LaneId)) {
+    return prLane as LaneId;
+  }
+
+  const fromLabels = parseLaneFromLabels(event.args?.prLabels);
+  if (fromLabels) return fromLabels;
+
+  if (existsSync(join(event.cwd, '.apex', 'ledger.db'))) {
+    try {
+      const ledger = openLedger(event.cwd);
+      try {
+        if (event.change) {
+          const ch = ledger.getChange(event.change);
+          if (ch) return ch.lane;
+        } else {
+          const active = ledger.listChanges().filter((c) => c.phase !== 'landed');
+          if (active.length > 0) return active[active.length - 1].lane;
+        }
+      } finally {
+        ledger.close();
+      }
+    } catch {
+      // fall through to committed state or branch
+    }
+  }
+
+  const fromCommitted = readLaneFromCommittedState(event.cwd, event.change);
+  if (fromCommitted) return fromCommitted;
+
+  return parseLaneFromBranch(event.args?.branch);
 }
 
 function extractDiffPaths(diff: string): string[] {
@@ -124,11 +197,6 @@ export function checkLaneEscalation(event: GuardEvent): GuardDecision | null {
     };
   }
 
-  const activeLane = resolveActiveLane(event);
-  if (!activeLane || activeLane === 'critical') {
-    return null;
-  }
-
   const candidates = new Set<string>(extractTargetPaths(event));
   if (typeof event.diff === 'string' && event.diff.trim().length > 0) {
     for (const dp of extractDiffPaths(event.diff)) candidates.add(dp);
@@ -136,20 +204,45 @@ export function checkLaneEscalation(event: GuardEvent): GuardDecision | null {
   if (candidates.size === 0) return null;
 
   const regexes = zones.criticalGlobs.map((glob) => ({ glob, re: globToRegex(glob) }));
+  const matched: Array<{ path: string; pattern: string }> = [];
   for (const rawPath of candidates) {
     const norm = normalizePath(rawPath, event.cwd);
     if (!norm) continue;
     for (const { glob, re } of regexes) {
       if (re.test(norm)) {
-        return {
-          action: 'block',
-          rule: 'lane-escalation',
-          reason: `Path '${norm}' matches critical risk zone '${glob}' while active lane is '${activeLane}'. Re-route this change to lane 'critical' before modifying it.`,
-          details: { path: norm, pattern: glob, activeLane, requiredLane: 'critical' },
-        };
+        matched.push({ path: norm, pattern: glob });
+        break;
       }
     }
   }
 
-  return null;
+  if (matched.length === 0) return null;
+
+  // Protected config changes already verified by an approver signature are allowed through lane-escalation.
+  const signedApprover = event.args?.__apexVerifiedApproverSignature === true;
+  if (signedApprover && matched.every((m) => isProtectedPath(m.path, event.cwd))) {
+    return null;
+  }
+
+  const activeLane = resolveActiveLane(event);
+  if (activeLane === 'critical') {
+    return null;
+  }
+
+  const hit = matched[0];
+  if (!activeLane) {
+    return {
+      action: 'block',
+      rule: 'lane-escalation',
+      reason: `Path '${hit.path}' matches critical risk zone '${hit.pattern}', but no active lane is declared. Declare lane 'critical' (via active change, branch prefix 'critical/', or PR label 'apex:lane-critical') before modifying it.`,
+      details: { path: hit.path, pattern: hit.pattern, activeLane: null, requiredLane: 'critical' },
+    };
+  }
+
+  return {
+    action: 'block',
+    rule: 'lane-escalation',
+    reason: `Path '${hit.path}' matches critical risk zone '${hit.pattern}' while active lane is '${activeLane}'. Re-route this change to lane 'critical' before modifying it.`,
+    details: { path: hit.path, pattern: hit.pattern, activeLane, requiredLane: 'critical' },
+  };
 }

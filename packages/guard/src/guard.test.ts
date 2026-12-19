@@ -395,7 +395,7 @@ describe('apex-guard test integrity, dependency, phase gate, fail-closed, and la
     const preToolSpecLoosen = evaluateGuardEvent(
       baseEvent({
         tool: 'Edit',
-        paths: ['specs/auth/delta.md'],
+        paths: ['specs/checkout/delta.md'],
         args: {
           old_string: '- @req:verify-signature: Must verify signature\n- @req:reject-expired: Must reject expired',
           new_string: '- @req:verify-signature: Must verify signature',

@@ -8,15 +8,18 @@ interface EvidenceItem {
 }
 
 export function checkFinishGate(event: GuardEvent): GuardDecision | null {
-  if (event.event !== 'stop' && event.event !== 'subagent_stop') return null;
-  if (event.role !== 'builder') return null;
+  const isStopEvent = event.event === 'stop' || event.event === 'subagent_stop';
+  const isGitOrCiEvent = event.event === 'pre_commit' || event.event === 'pre_push' || event.source === 'ci';
+
+  if (!isStopEvent && !isGitOrCiEvent) return null;
+  if (isStopEvent && event.role !== 'builder') return null;
 
   let items: EvidenceItem[] = [];
   const stateEvidencePath = join(event.cwd, '.apex', 'state', 'evidence.json');
 
   if (Array.isArray(event.args?.evidence)) {
     items = event.args.evidence as EvidenceItem[];
-  } else if (existsSync(stateEvidencePath)) {
+  } else if (isStopEvent && existsSync(stateEvidencePath)) {
     try {
       const raw = readFileSync(stateEvidencePath, 'utf8');
       const parsed = JSON.parse(raw) as unknown;
@@ -39,6 +42,17 @@ export function checkFinishGate(event: GuardEvent): GuardDecision | null {
 
   const failing = items.filter((item) => item.status === 'fail');
   if (failing.length === 0) return null;
+
+  // On git/CI events, only block if the change is finalized (not during an expected red-test TDD commit) or explicitly carrying failing final evidence.
+  if (isGitOrCiEvent) {
+    const pipelineState = event.args?.pipelineState as { phase?: string } | undefined;
+    const isFinalizingPhase =
+      pipelineState?.phase === 'audited' ||
+      pipelineState?.phase === 'verified' ||
+      pipelineState?.phase === 'landed' ||
+      event.args?.enforceFinishGate === true;
+    if (!isFinalizingPhase) return null;
+  }
 
   const blockedMdPath = join(event.cwd, '.apex', 'state', 'blocked.md');
   const hasBlockedFile = existsSync(blockedMdPath) && readFileSync(blockedMdPath, 'utf8').trim().length > 0;
