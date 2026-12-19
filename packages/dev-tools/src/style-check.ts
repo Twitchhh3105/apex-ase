@@ -117,7 +117,7 @@ const STYLE_RULES: StyleRule[] = [
   },
   {
     id: 'tier-letter-phrase',
-    regex: /\b(?:Tier|Tầng)\s+[ABC](?![A-Za-z0-9])/g,
+    regex: /(?:^|[^\p{L}\p{N}])(?:Tier|Tầng)\s+[ABC](?![\p{L}\p{N}])/gu,
   },
   {
     id: 'tier-letter-camel',

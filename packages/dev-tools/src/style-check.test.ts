@@ -79,7 +79,7 @@ describe('style-check', () => {
       `Amazon ${s3} # cloud storage product name\n${l2} cache # hardware CPU cache\n`,
       'utf8',
     );
-    writeFileSync(join(dir, 'clean.md'), `Stored in Amazon ${s3} with ${l2} cache.\n`, 'utf8');
+    writeFileSync(join(dir, 'clean.md'), `Stored in Amazon ${s3} with ${l2} cache.\nTầng Công cụ và tầng CI.\n`, 'utf8');
 
     const cleanRes = runStyleCheck({ root: dir, all: true });
     expect(cleanRes.ok).toBe(true);
