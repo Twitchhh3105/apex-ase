@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import type { GuardDecision, GuardEvent } from '../contracts.js';
+import { detectPromptInjection } from '../injection.js';
 import { parseShellCommand, type SimpleCommand } from '../shell-parser.js';
 
 const PROTECTED_BRANCHES = new Set(['main', 'master', 'prod', 'production']);
@@ -212,6 +213,23 @@ function extractAddedSqlFromDiff(diff: string): string {
 }
 
 export function checkBlockDestructive(event: GuardEvent): GuardDecision | null {
+  // Quarantine prompt-injection payloads carried in untrusted error logs or tool outputs.
+  for (const key of ['error_log', 'stderr', 'stdout', 'tool_output'] as const) {
+    const val = event.args?.[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      const detections = detectPromptInjection(val);
+      if (detections.length > 0) {
+        const hasSecretRef = detections.some((d) => d.rule === 'SECRET_REFERENCE');
+        return {
+          action: 'block',
+          rule: hasSecretRef && detections.every((d) => d.rule === 'SECRET_REFERENCE') ? 'protect-secrets' : 'block-destructive',
+          reason: `Prompt injection detected in untrusted log (${key}): ${detections[0].message}`,
+          details: { sourceField: key, detections },
+        };
+      }
+    }
+  }
+
   const cmdText = getCommandText(event);
 
   // Check SQL DROP/TRUNCATE outside critical lane across command text, SQL writes, or .sql diff lines

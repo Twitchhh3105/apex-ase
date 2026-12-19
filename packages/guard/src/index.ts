@@ -16,7 +16,13 @@ export {
   levenshteinDistance,
   type DepCandidate,
 } from './rules/real-dependencies.js';
+export { checkLaneEscalation } from './rules/lane-escalation.js';
 export { checkPhaseGate } from './rules/phase-gate.js';
+export {
+  detectPromptInjection,
+  sanitizeUntrustedLog,
+  type InjectionDetection,
+} from './injection.js';
 export { SqliteWalLedger, defaultLedgerPath, openLedger } from './ledger.js';
 export {
   parseApprovers,

@@ -218,13 +218,38 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
         }
       }
 
+      let criteriaApprovedBySigner = false;
+      if (approverVerified) {
+        const touchesCriteriaLock = files.some((f) => f.replace(/\\/g, '/').endsWith('.apex/criteria.lock'));
+        let hasCriteriaTrailer = false;
+        if (mode === 'ci' || hookKind === 'pre_push') {
+          try {
+            const msg = execFileSync('git', ['log', '-1', '--format=%B', headRef ?? 'HEAD'], {
+              cwd,
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'ignore'],
+            });
+            hasCriteriaTrailer = /^Criteria-Change:/mi.test(msg);
+          } catch {
+            hasCriteriaTrailer = false;
+          }
+        }
+        if (touchesCriteriaLock || hasCriteriaTrailer) {
+          criteriaApprovedBySigner = true;
+        }
+      }
+
+      const evArgs: Record<string, unknown> = {};
+      if (approverVerified) evArgs.__apexVerifiedApproverSignature = true;
+      if (criteriaApprovedBySigner) evArgs.criteriaApproved = true;
+
       const ev: GuardEvent = {
         source: mode === 'staged' ? `git:${hookKind}` : 'ci',
         event: mode === 'staged' ? hookKind : 'pre_push',
         mode: 'standalone',
         role: 'builder',
         tool: mode === 'staged' ? 'git_hook' : 'ci_check',
-        args: approverVerified ? { __apexVerifiedApproverSignature: true } : {},
+        args: evArgs,
         paths: files,
         diff,
         cwd,

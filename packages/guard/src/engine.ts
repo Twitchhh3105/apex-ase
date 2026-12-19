@@ -2,6 +2,7 @@ import type { GuardDecision, GuardEvent, StackPack, TestWeakeningPatterns } from
 import { checkBlockDestructive } from './rules/block-destructive.js';
 import { checkBudgetBreaker } from './rules/budget-breaker.js';
 import { checkFinishGate } from './rules/finish-gate.js';
+import { checkLaneEscalation } from './rules/lane-escalation.js';
 import { checkPhaseGate } from './rules/phase-gate.js';
 import { checkProtectConfig } from './rules/protect-config.js';
 import { checkProtectSecrets } from './rules/protect-secrets.js';
@@ -67,6 +68,7 @@ export function evaluateGuardEvent(rawEvent: unknown, options: EvaluateOptions =
       () => checkFinishGate(rawEvent),
       () => checkBudgetBreaker(rawEvent),
       () => checkRealDependenciesSync(rawEvent, options.stacks),
+      () => checkLaneEscalation(rawEvent),
       () => checkPhaseGate(rawEvent),
     ];
 
