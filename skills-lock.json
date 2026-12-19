@@ -25,6 +25,22 @@
         ".agents/skills/apex-build/SKILL.md"
       ]
     },
+    "apex-checkpoint": {
+      "sha256": "2a54f74a85b116ca17fdcb516218707bf05cea82d578f945ab76c32e40b61ead",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-checkpoint/SKILL.md",
+        ".agents/skills/apex-checkpoint/SKILL.md"
+      ]
+    },
+    "apex-clarify": {
+      "sha256": "9bc911e1b739406fcd33d46b0ac63dbeb2d13b8e740f88b4a24be41ea9550ddf",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-clarify/SKILL.md",
+        ".agents/skills/apex-clarify/SKILL.md"
+      ]
+    },
     "apex-doctor": {
       "sha256": "dade16a43a08b59005009bd450e850d6890ce5d2f6c7fc66638cbc9f8162fa15",
       "source": "apex-ase-builtin",
@@ -63,6 +79,14 @@
       "paths": [
         ".claude/skills/apex-spec/SKILL.md",
         ".agents/skills/apex-spec/SKILL.md"
+      ]
+    },
+    "apex-survey": {
+      "sha256": "a76a8ade422b222ceece0f8e95701e8b507d17e88574019f6d057c990f16230a",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-survey/SKILL.md",
+        ".agents/skills/apex-survey/SKILL.md"
       ]
     },
     "apex-vet": {
