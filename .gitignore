@@ -13,3 +13,4 @@ coverage/
 .apex/ledger.db
 .apex/ledger.db-*
 .apex/state/
+.apex-dev/local/

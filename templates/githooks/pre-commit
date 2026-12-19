@@ -3,7 +3,7 @@ set -eu
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 
-# Run deterministic staged invariant check (G1-G3, G4, G7)
+# Run deterministic staged invariant check (block-destructive, protect-config, protect-secrets, test-integrity, real-dependencies)
 if command -v apex-guard >/dev/null 2>&1; then
   apex-guard --staged --hook pre-commit --cwd "$REPO_ROOT"
 elif [ -f "$REPO_ROOT/packages/guard/dist/bin.js" ]; then
@@ -12,7 +12,8 @@ else
   npx --no-install apex-guard --staged --hook pre-commit --cwd "$REPO_ROOT"
 fi
 
-# Run naming-check if dev-tools exists in this repository (dogfooding)
+# Run brand independence and descriptive style checks if dev-tools exists in this repository
 if [ -f "$REPO_ROOT/packages/dev-tools/dist/bin.js" ]; then
   node "$REPO_ROOT/packages/dev-tools/dist/bin.js" naming-check --staged --root "$REPO_ROOT"
+  node "$REPO_ROOT/packages/dev-tools/dist/bin.js" style-check --staged --root "$REPO_ROOT"
 fi

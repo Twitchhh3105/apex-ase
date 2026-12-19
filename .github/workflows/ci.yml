@@ -25,3 +25,8 @@ jobs:
         env:
           APEX_NAMING_DENYLIST: ${{ secrets.APEX_NAMING_DENYLIST }}
         run: node packages/dev-tools/dist/bin.js naming-check
+      - name: Descriptive Style Check (Workspace)
+        run: node packages/dev-tools/dist/bin.js style-check --all
+      - name: Descriptive Style Check (Pull Request Commits)
+        if: github.event_name == 'pull_request'
+        run: node packages/dev-tools/dist/bin.js style-check --range "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"

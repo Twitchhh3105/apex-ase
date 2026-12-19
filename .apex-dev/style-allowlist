@@ -1,0 +1,4 @@
+# Format: <phrase> # <reason explaining why this phrase is a valid false positive>
+# Every non-comment line must include a non-empty reason after "#".
+Amazon S3 # Cloud storage product name, not a routing signal code
+L2 cache # CPU hardware cache terminology, not an architecture group code
