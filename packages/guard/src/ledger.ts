@@ -38,8 +38,14 @@ function openSqliteDatabase(dbPath: string): SqliteDbLike {
   } catch {
     // Fallback to better-sqlite3 on Node 20
   }
-  const BetterSqlite3 = req('better-sqlite3') as new (path: string) => SqliteDbLike;
-  return new BetterSqlite3(dbPath);
+  try {
+    const BetterSqlite3 = req('better-sqlite3') as new (path: string) => SqliteDbLike;
+    return new BetterSqlite3(dbPath);
+  } catch (err) {
+    throw new Error(
+      `No SQLite backend available on Node ${process.version}. Use Node.js >= 22.5 (built-in node:sqlite) or install better-sqlite3 for Node 20. (${err instanceof Error ? err.message : String(err)})`,
+    );
+  }
 }
 
 const SCHEMA_SQL = `
