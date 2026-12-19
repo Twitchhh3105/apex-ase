@@ -109,8 +109,12 @@ function checkGitCommand(cmd: SimpleCommand): string | null {
   }
 
   if (sub === 'config') {
-    if (rest.some((a) => a.toLowerCase() === 'core.hookspath' || a.toLowerCase().startsWith('core.hookspath='))) {
-      return 'Modifying git core.hooksPath is forbidden (hook bypass attempt).';
+    const blockedKeys = ['core.hookspath', 'commit.gpgsign', 'user.signingkey', 'gpg.format', 'gpg.ssh.allowedsignersfile'];
+    if (rest.some((a) => {
+      const low = a.toLowerCase();
+      return blockedKeys.some((k) => low === k || low.startsWith(`${k}=`));
+    })) {
+      return 'Modifying git hook or commit-signing configuration is forbidden.';
     }
   }
 

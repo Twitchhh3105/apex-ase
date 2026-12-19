@@ -297,6 +297,14 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
     });
   }
 
+  if (!existsSync(join(repoRoot, '.apex', 'approvers'))) {
+    plannedChanges.push({
+      path: '.apex/approvers',
+      action: 'upsert',
+      content: readTemplate(kitRoot, '.apex/approvers'),
+    });
+  }
+
   if (!existsSync(join(repoRoot, '.apex', 'memory.jsonl'))) {
     plannedChanges.push({
       path: '.apex/memory.jsonl',

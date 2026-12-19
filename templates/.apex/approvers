@@ -1,0 +1,7 @@
+# Registered human approvers authorized to sign protected configuration changes.
+# Format (OpenSSH allowed_signers):
+#   you@example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... you@example.com
+# Format (GPG fingerprint):
+#   gpg:0123456789ABCDEF0123456789ABCDEF01234567
+#
+# See docs/how-to/approve-config-change.md for setup instructions.

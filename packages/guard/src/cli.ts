@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { canPreCommitApproveConfig, verifyRangeProtectedSignatures } from './approvers.js';
 import type { GuardDecision, GuardEvent, GuardEventType } from './contracts.js';
 import { evaluateGuardEventAsync } from './engine.js';
 import { discoverAdapterById, discoverPlugins } from './plugin-loader.js';
+import { isProtectedPath } from './rules/g2-protected-paths.js';
 
 function readStdinText(): string {
   try {
@@ -188,13 +190,41 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
       const { files, diff } =
         mode === 'staged' ? getStagedDiffAndFiles(cwd) : getCiDiffAndFiles(cwd, baseRef, headRef);
 
+      const protectedFiles = files.filter((f) => isProtectedPath(f, cwd));
+      let approverVerified = false;
+      let approverDenyReason: string | null = null;
+
+      if (protectedFiles.length > 0) {
+        if (mode === 'staged' && hookKind === 'pre_commit') {
+          const check = canPreCommitApproveConfig(cwd);
+          approverVerified = check.approved;
+          if (!check.approved) approverDenyReason = check.reason;
+        } else {
+          const resolvedBase = baseRef ?? (() => {
+            try {
+              return execFileSync('git', ['rev-parse', '--verify', 'HEAD~1'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+            } catch {
+              return '';
+            }
+          })();
+          const resolvedHead = headRef ?? 'HEAD';
+          if (resolvedBase) {
+            const check = verifyRangeProtectedSignatures(cwd, resolvedBase, resolvedHead, protectedFiles);
+            approverVerified = check.approved;
+            if (!check.approved) approverDenyReason = check.reason;
+          } else {
+            approverDenyReason = 'No base revision available to verify approver signature on protected files.';
+          }
+        }
+      }
+
       const ev: GuardEvent = {
         source: mode === 'staged' ? `git:${hookKind}` : 'ci',
         event: mode === 'staged' ? hookKind : 'pre_push',
         mode: 'standalone',
         role: 'builder',
         tool: mode === 'staged' ? 'git_hook' : 'ci_check',
-        args: {},
+        args: approverVerified ? { __apexVerifiedApproverSignature: true } : {},
         paths: files,
         diff,
         cwd,
@@ -202,10 +232,11 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
       const { stacks } = await discoverPlugins(cwd);
       const decision = await evaluateGuardEventAsync(ev, { checkTestIntegrity: true, stacks });
       if (decision.action === 'block') {
+        const extra = approverDenyReason ? ` (${approverDenyReason})` : '';
         return {
           exitCode: 2,
           stdout: JSON.stringify(decision),
-          stderr: `[apex-guard:${decision.rule}] ${decision.reason}`,
+          stderr: `[apex-guard:${decision.rule}] ${decision.reason}${extra}`,
         };
       }
       return {

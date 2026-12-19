@@ -13,3 +13,12 @@ export { checkG7DepsExistAsync, checkG7DepsExistSync, detectTyposquat, levenshte
 export { checkG9PhaseGate } from './rules/g9-phase-gate.js';
 export { checkTestIntegrityBaseline } from './rules/test-integrity-baseline.js';
 export { SqliteWalLedger, defaultLedgerPath, openLedger } from './ledger.js';
+export {
+  parseApprovers,
+  loadApproversAtRef,
+  canPreCommitApproveConfig,
+  verifyCommitSignature,
+  verifyRangeProtectedSignatures,
+  type ParsedApprovers,
+  type ApprovalCheckResult,
+} from './approvers.js';

@@ -39,15 +39,10 @@ const PROTECTED_PATH_SPECS: Array<{ rel: string; label: string }> = [
   { rel: '\\.agents\\/plugins\\/apex-ase(?:\\/|$)', label: '.agents/plugins/apex-ase/' },
   { rel: '\\.codex(?:\\/|$)', label: '.codex/' },
   { rel: '\\.cursor\\/hooks(?:\\/|$)', label: '.cursor/hooks/' },
-  { rel: '\\.apex\\/githooks(?:\\/|$)', label: '.apex/githooks/' },
-  { rel: '\\.apex\\/bin(?:\\/|$)', label: '.apex/bin/' },
+  { rel: '\\.apex\\/(?!state(?:\\/|$)|ledger\\.db(?:-[a-z]+)?$).+', label: '.apex/ protected file' },
   { rel: '\\.git\\/hooks(?:\\/|$)', label: '.git/hooks/' },
   { rel: 'skills-lock\\.json$', label: 'skills-lock.json' },
-  { rel: '\\.apex\\/config\\.yaml$', label: '.apex/config.yaml' },
-  { rel: '\\.apex\\/stack\\.lock$', label: '.apex/stack.lock' },
-  { rel: '\\.apex\\/criteria\\.lock$', label: '.apex/criteria.lock' },
   { rel: '\\.github\\/workflows\\/apex-[^/]+\\.ya?ml$', label: 'APEX CI workflow' },
-  { rel: '\\.apex\\/\\.probe-canary-blocked$', label: 'APEX probe canary path' },
 ];
 
 const ROOT_PROTECTED_REGEXES = PROTECTED_PATH_SPECS.map((s) => ({
@@ -122,9 +117,20 @@ export function extractTargetPaths(event: GuardEvent): string[] {
   return [...out];
 }
 
+export function isProtectedPath(filePath: string, cwd: string): boolean {
+  const { lockedTests } = loadLockedTests(cwd);
+  return matchesProtected(normalizePath(filePath, cwd), lockedTests) !== null;
+}
+
 export function checkG2ProtectedPaths(event: GuardEvent): GuardDecision | null {
-  // Read-only tools are allowed on non-secret protected configs unless explicitly blocked by G3
+  // Read-only tools are allowed on non-secret protected configs unless explicitly blocked by protect-secrets
   if (READ_ONLY_TOOLS.has(event.tool)) return null;
+
+  // Signed commit verification is evaluated strictly by the Git/CI CLI runner, never from tool args.
+  const isTrustedSignedSource =
+    (event.source === 'git:pre_commit' || event.source === 'git:pre_push' || event.source === 'ci') &&
+    event.args?.__apexVerifiedApproverSignature === true;
+  if (isTrustedSignedSource) return null;
 
   const { lockedTests, error } = loadLockedTests(event.cwd);
   if (error) {
