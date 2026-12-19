@@ -1,7 +1,7 @@
 # Báo cáo giai đoạn Làn Rộng, Trọng yếu và CI — APEX-ASE
 
 - **Ngày hoàn thành:** 2026-12-19
-- **Kết quả kiểm toán độc lập (ngữ cảnh sạch, chỉ đọc):** **ĐẠT CÓ ĐIỀU KIỆN** — toàn bộ kiểm tra cục bộ đều xanh; đang chờ người dùng đẩy code để xác nhận CI xanh trên GitHub Actions thật. Chi tiết tại [broad-critical-ci-audit.md](file:///c:/Users/Educa/Desktop/project/apex-ase/docs/audits/broad-critical-ci-audit.md).
+- **Kết quả kiểm toán độc lập (ngữ cảnh sạch, chỉ đọc):** **ĐẠT** — toàn bộ kiểm tra cục bộ và toàn bộ workflow trên GitHub Actions thật (`verify`, `demo-ci`, `apex-guard`) đều xanh. Chi tiết tại [broad-critical-ci-audit.md](file:///c:/Users/Educa/Desktop/project/apex-ase/docs/audits/broad-critical-ci-audit.md).
 
 ## 1. Đã hoàn thành
 
@@ -27,9 +27,13 @@
 - **Yêu cầu tầng cưỡng chế tối thiểu theo làn và auditor khác họ model (`pipeline.ts`):**
   - `checkLaneEnforcement`: làn Rộng đòi tối thiểu tầng Git; làn Trọng yếu đòi tầng Công cụ đã xác minh (`liveEnforcement === 'verified'`), trừ khi ghi đè bằng `--override-enforcement --reason` (ghi vết vào sổ cái).
   - `runAudit`: hỗ trợ điều phối auditor khác họ model qua `headless` của harness còn lại (`claude-code` ↔ `antigravity`), mặc định `fail` nếu diff rỗng, log lỗi chứa chỉ dẫn độc, thoát lỗi, hoặc JSON không hợp lệ.
-- **Các cổng CI tất định và template GitHub/GitLab (`ci-gates.ts`, `templates/ci/`):**
+- **Các cổng CI tất định, template khóa phiên bản và kiểm chứng demo (`ci-gates.ts`, `templates/ci/`, `scripts/verify-demo-ci.mjs`):**
   - Triển khai `runSpecLint`, `runDriftCheck`, `runSpecCoverage`, `runDepsExistGate`, `runStackGates` và nối ra CLI (`spec-lint`, `drift-check`, `spec-coverage`, `deps-exist`, `gates`).
+  - Loại bỏ hoàn toàn `npx --yes` và mọi lệnh tải gói không khóa phiên bản khỏi tất cả template trong `templates/`; không có nhánh đặc biệt cho monorepo.
+  - Bổ sung `apex init --ci-setup "<lệnh>"` lưu vào `.apex/stack.lock` (mặc định tự dò theo lockfile `pnpm`/`npm`/`yarn`/`bun`/`uv`/`poetry`), gọi guard qua shim cục bộ `node .apex/bin/apex-guard.mjs --ci`, và xử lý an toàn trường hợp commit `before` rỗng hoặc toàn số `0`.
   - Tạo `templates/ci/github/apex-gates.yml` và nâng cấp `templates/ci/gitlab/apex-guard.yml` (cùng chạy Node 24, nhiều giai đoạn kiểm tra); `installer.ts` hỗ trợ `--ci github|gitlab|both` và cài `apex-gates.yml` cho profile `standard`/`full`.
+  - Thêm `scripts/verify-demo-ci.mjs` và job `demo-ci` trong `.github/workflows/ci.yml`: cài APEX vào bản sao tạm của `examples/demo-ts`, gắn `@apex-ase/guard` build từ workspace, chạy chế độ CI xác nhận diff hợp lệ thoát mã `0` và diff làm yếu test bị chặn với mã `2` (`test-integrity`).
+  - Đã xử lý triệt để lưu ý thứ tự cờ `--log` trong `apex vet` (chuyển `--log` thành cờ boolean thuần để `apex vet <đường-dẫn> --log --json` chạy đúng).
 - **Kỷ luật không làm giả:** các lệnh của giai đoạn sau (`land`, `eval`, `trim`) giữ nguyên `<cmd>: not implemented` và thoát mã `1`.
 
 ## 2. Lệch thiết kế và lý do
@@ -40,9 +44,9 @@
 ## 3. Số đo thực tế
 
 - **Biên dịch và kiểm tra kiểu (`scripts/build-workspace.mjs`):** **9/9 packages** thành công, 0 lỗi kiểu.
-- **Bộ kiểm thử (`corepack pnpm test`):** **10/10 file, 75/75 test đạt** (`43.54s`):
+- **Bộ kiểm thử (`corepack pnpm test`):** **10/10 file, 76/76 test đạt** (`51.69s`):
   - `packages/guard/src/guard.test.ts`: 28/28 đạt (gồm `lane-escalation` đủ 3 dương/3 âm/1 đóng-khi-lỗi, kiểm thử làm sạch chỉ dẫn độc, và benchmark chống chặn nhầm).
-  - `tests/e2e/broad-critical-ci-e2e.test.ts`: 6/6 đạt (phủ `drift-check` sai/đúng, `spec-coverage` thiếu/đủ, `spec-lint`, `deps-exist`, `stack gates` cho TS và Python, `injected-instructions` trên cả Claude Code và Antigravity, `lane-escalation`, `min_enforcement`, auditor khác họ model, `clarify`/`survey`/`checkpoint`, cài đặt cả GitHub Actions và GitLab CI).
+  - `tests/e2e/broad-critical-ci-e2e.test.ts`: 7/7 đạt (phủ `drift-check` sai/đúng, `spec-coverage` thiếu/đủ, `spec-lint`, `deps-exist`, `stack gates` cho TS và Python, `injected-instructions` trên cả Claude Code và Antigravity, `lane-escalation`, `min_enforcement`, auditor khác họ model, `clarify`/`survey`/`checkpoint`, cài đặt cả GitHub Actions và GitLab CI, quét `templates/` cấm tải gói không khóa phiên bản, lưu/giữ `--ci-setup`, chạy `verify-demo-ci.mjs`, và thứ tự cờ `apex vet --log`).
   - `tests/e2e/four-modes-e2e.test.ts`: 6/6 đạt (gồm test linh hoạt chạy thật không `--dry-run` và 12/12 skill độc lập).
   - `tests/e2e/foundation-e2e.test.ts`: 9/9 đạt.
   - `packages/guard/src/approvers.test.ts`: 2/2 đạt.
@@ -51,14 +55,18 @@
   - `packages/dev-tools/src/naming-check.test.ts`: 5/5 đạt.
   - `tests/contracts/adapter-contract.test.ts`: 6/6 đạt.
   - `tests/contracts/stack-pack-contract.test.ts`: 7/7 đạt.
+- **Kiểm chứng CI trên demo (`node scripts/verify-demo-ci.mjs`):** đạt cả 2 ca (diff hợp lệ thoát mã `0`; diff làm yếu test bị chặn với mã `2` và `test-integrity`).
 - **Tỷ lệ chặn nhầm của `real-dependencies`:** **0/24 (`0.0%`)** trên 14 gói npm và 10 gói PyPI có tên gần nhau phổ biến, đồng thời chặn **4/4** gói giả mạo/sai chính tả (`lodahs`, `reacct`, `reqeusts`, `pytesst`).
-- **`apex-dev naming-check`:** **190 file quét, 0 vi phạm**.
-- **`apex-dev style-check --all`:** **187 file quét, 0 vi phạm**.
+- **`apex-dev naming-check`:** **202 file quét, 0 vi phạm**.
+- **`apex-dev style-check --all`:** **199 file quét, 0 vi phạm**.
 - **`apex test skills --standalone`:** **12/12 skill đạt**.
-- **`apex doctor`:** thoát mã **`0` (`ok: true`)**, `skillsLock.valid === true`, `lane-escalation` hoạt động trên cả ba tầng, token nền trên repo gốc `claude-code ~764` / `antigravity ~1087` (đều dưới `2000`; kiểm tra cài đặt 12 skill ở profile `full` trong E2E cũng giữ cả hai dưới `2000`).
+- **`apex doctor`:** thoát mã **`0` (`ok: true`)**, `skillsLock.valid === true` (đủ 12 skill dogfood đã đồng bộ), `lane-escalation` hoạt động trên cả ba tầng, token nền trên repo gốc `claude-code ~888` / `antigravity ~1211` (đều dưới `2000`).
+- **GitHub Actions thật (trên commit `chore(ci): configure lockfile guard workflow and demo CI verification`):**
+  - `APEX-ASE CI` → `verify`: **xanh (`success`)**.
+  - `APEX-ASE CI` → `demo-ci`: **xanh (`success`)**.
+  - `APEX Guard (CI Layer)` → `apex-guard`: **xanh (`success`)**.
 
 ## 4. Rủi ro còn mở và bước tiếp theo
 
-- **Chưa xác nhận CI trên GitHub Actions thật cho 3 commit mới:** nhánh `main` cục bộ đang đi trước `origin/main`. Bạn cần `git push` để GitHub Actions chạy `verify` trên toàn bộ thay đổi của giai đoạn này.
-- **Cờ `--log` ở `apex vet` (nhỏ, không chặn):** hiện `--log` nằm trong `VALUE_FLAGS` nên thứ tự `apex vet error.log --log --json` sẽ đọc `--json` làm đường dẫn (`apex vet --log error.log --json` và `apex vet error.log --log` đều hoạt động bình thường). Sẽ chuyển `--log` thành cờ boolean thuần trong đợt dọn nhỏ kế tiếp.
+- **Các lệnh `apex gates` trong template CI đang ở chế độ `--dry-run`:** khi các dự án đích cài sẵn công cụ tùy chọn (StrykerJS, mutmut, dependency-cruiser, import-linter, oasdiff), có thể chuyển sang thực thi có điều kiện theo từng công cụ.
 - **Tầng Công cụ trên Antigravity và binary `agy`:** `agy` chưa có trên `PATH` của máy hiện tại nên bề mặt Antigravity vẫn giữ trạng thái `unverified`; tầng Git và tầng CI đang bảo vệ đầy đủ.
