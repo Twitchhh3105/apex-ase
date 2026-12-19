@@ -1,5 +1,6 @@
 version: "1"
 profile: minimal
+ciSetup: corepack pnpm install --frozen-lockfile && corepack pnpm build
 stacks:
   - id: ts-js
     globs:

@@ -16,5 +16,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - name: Prepare dependencies
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: corepack pnpm install --frozen-lockfile && corepack pnpm build
       - name: Run APEX Guard CI
-        run: npx --yes apex-guard --ci --base "${{ github.event.pull_request.base.sha || github.event.before }}" --head "${{ github.sha }}"
+        run: |
+          BASE_SHA="${{ github.event.pull_request.base.sha || github.event.before }}"
+          HEAD_SHA="${{ github.sha }}"
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            node .apex/bin/apex-guard.mjs --ci --head "$HEAD_SHA"
+          else
+            node .apex/bin/apex-guard.mjs --ci --base "$BASE_SHA" --head "$HEAD_SHA"
+          fi
