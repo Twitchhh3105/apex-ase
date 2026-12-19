@@ -1,26 +1,20 @@
 core:
   guard:
-    - G1
-    - G2
-    - G3
-    - G4
-    - G5
-    - G6
-    - G7
-    - G8
-    - G9
+    - block-destructive
+    - protect-config
+    - protect-secrets
+    - test-integrity
+    - finish-gate
+    - budget-breaker
+    - real-dependencies
+    - lane-escalation
+    - phase-gate
   githooks: on
   ci: on
 modules:
-  clarify:
-    state: experimental
-  survey:
-    state: experimental
-  pbt:
-    state: experimental
-  mutation:
-    state: off
-  parallel:
-    state: off
-  memory:
-    state: experimental
+  clarify: { state: experimental }
+  survey: { state: experimental }
+  pbt: { state: experimental }
+  mutation: { state: off }
+  parallel: { state: off }
+  memory: { state: experimental }

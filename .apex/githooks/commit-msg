@@ -6,4 +6,5 @@ MSG_FILE="${1:-}"
 
 if [ -n "$MSG_FILE" ] && [ -f "$REPO_ROOT/packages/dev-tools/dist/bin.js" ]; then
   node "$REPO_ROOT/packages/dev-tools/dist/bin.js" naming-check --staged --commit-msg "$MSG_FILE" --root "$REPO_ROOT"
+  node "$REPO_ROOT/packages/dev-tools/dist/bin.js" style-check --commit-msg "$MSG_FILE" --root "$REPO_ROOT"
 fi

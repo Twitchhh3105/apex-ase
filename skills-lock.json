@@ -2,7 +2,7 @@
   "version": "1",
   "skills": {
     "apex": {
-      "sha256": "3e5df8a1b9e1602069ccb12078a13df6c46624ccebe13a164bdbc80c9a6ed19a",
+      "sha256": "e7b7ecc23c3fdb8f5f6191c263a8d9a1111c89138d709c201602922752c378e6",
       "source": "apex-ase-builtin",
       "paths": [
         ".claude/skills/apex/SKILL.md",
@@ -10,7 +10,7 @@
       ]
     },
     "apex-audit": {
-      "sha256": "a1ac547d23f46b0cac5bdee82ed4b939ac3335f6fc7e789175032065d86e884f",
+      "sha256": "8229d921e0fa5f5cb5979a2ca4bbcd14155a80e6b0ed28b816997e2b4e87acc6",
       "source": "apex-ase-builtin",
       "paths": [
         ".claude/skills/apex-audit/SKILL.md",
@@ -18,7 +18,7 @@
       ]
     },
     "apex-build": {
-      "sha256": "d0d1046cbc5dbb46025c021844c1d35c28afef3a443863e22f1fe627b539e54f",
+      "sha256": "9e590df517de7c8712745c7f40128e8a20135a08693641b3d50a08d323767e8d",
       "source": "apex-ase-builtin",
       "paths": [
         ".claude/skills/apex-build/SKILL.md",
@@ -26,7 +26,7 @@
       ]
     },
     "apex-doctor": {
-      "sha256": "a7683a2c220aa2340306f9296f7a4f971ec2cc25e1dff979e6cb0877511d225c",
+      "sha256": "dade16a43a08b59005009bd450e850d6890ce5d2f6c7fc66638cbc9f8162fa15",
       "source": "apex-ase-builtin",
       "paths": [
         ".claude/skills/apex-doctor/SKILL.md",
@@ -34,7 +34,7 @@
       ]
     },
     "apex-lock": {
-      "sha256": "11aff9c41311457ede026c7924ded42607f7833c342a8f42f261e495eb5b2128",
+      "sha256": "e689aa38d335c8ad58e752fa3974353fe7dfa05ed197d74d92443bd3ccac0ffc",
       "source": "apex-ase-builtin",
       "paths": [
         ".claude/skills/apex-lock/SKILL.md",
@@ -42,7 +42,7 @@
       ]
     },
     "apex-route": {
-      "sha256": "e5aa85443263dda083da0b083cb9b26de7a751aca040a360f8f2f045cadaf912",
+      "sha256": "255002784afc2bbb55cfceb3c1c442bec7d702777a9ffa10b28ea6eb433db0e1",
       "source": "apex-ase-builtin",
       "paths": [
         ".claude/skills/apex-route/SKILL.md",
@@ -50,7 +50,7 @@
       ]
     },
     "apex-slice": {
-      "sha256": "227ce73e23b28b86840fd114b3e73f292258ef0afd9374cf652bd2b65e4fd0d3",
+      "sha256": "8af1e84498779fe602ec2ad1a2f64c1070bc1b8cf93118a8fdea9563b8032155",
       "source": "apex-ase-builtin",
       "paths": [
         ".claude/skills/apex-slice/SKILL.md",
@@ -58,7 +58,7 @@
       ]
     },
     "apex-spec": {
-      "sha256": "5f2fd5cc2b78956ad11c8f1fdb49746b45ea44cdeaab19c4186a77a849caa57d",
+      "sha256": "4d7a320bf87a7a0d328be4ee9ee256b21361218a05c4085244694fdbe7d9bab6",
       "source": "apex-ase-builtin",
       "paths": [
         ".claude/skills/apex-spec/SKILL.md",
@@ -66,7 +66,7 @@
       ]
     },
     "apex-vet": {
-      "sha256": "35f02388a3712607ccb505633eb9bf48f9162d2fe8e718e8184ea5ff2e621297",
+      "sha256": "e12eb87fbc1af4dcca0248901dac489fa7e32ba63919e533f03f7e10c2ae48be",
       "source": "apex-ase-builtin",
       "paths": [
         ".claude/skills/apex-vet/SKILL.md",

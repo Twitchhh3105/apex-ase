@@ -17,5 +17,5 @@ Use this skill to break a delta spec into small, testable vertical slices before
 
 ## Boundaries
 
-- Do not start editing production code in `T1+` pipeline mode before slicing completes (`G9`).
-- Keep slice scopes minimal to avoid unapproved lane expansion detected at verify time (`S1`).
+- Do not start editing production code in `focused` or higher pipeline lanes before slicing completes (`phase-gate`).
+- Keep slice scopes minimal to avoid unapproved lane expansion detected during verify.
