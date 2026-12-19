@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { discoverPlugins, type ProbeResult } from '@apex-ase/guard';
+import { loadCoverageReport, runCoverageVerification } from './coverage-probe.js';
 import { sha256Hex } from './vet.js';
 
 export interface DoctorReport {
@@ -48,26 +49,7 @@ const ALL_GUARD_RULES = [
   'phase-gate',
 ] as const;
 
-const TOOL_ACTIVE_RULES = new Set([
-  'block-destructive',
-  'protect-config',
-  'protect-secrets',
-  'test-integrity',
-  'finish-gate',
-  'budget-breaker',
-  'real-dependencies',
-  'lane-escalation',
-  'phase-gate',
-]);
-
-const GIT_AND_CI_ACTIVE_RULES = new Set([
-  'block-destructive',
-  'protect-config',
-  'protect-secrets',
-  'test-integrity',
-  'real-dependencies',
-  'lane-escalation',
-]);
+const TOOL_ONLY_RULES = new Set(['budget-breaker']);
 
 function estimateTokens(text: string): number {
   return Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
@@ -168,8 +150,12 @@ export async function runDoctor(
     }
   }
 
+  const coverageReport = opts.probe
+    ? await runCoverageVerification(repoRoot)
+    : loadCoverageReport(repoRoot);
+
   const verifiedToolSurfaces = probes.filter((p) => p.liveEnforcement === 'verified');
-  const toolLabel =
+  const surfaceSummary =
     probes.length === 0
       ? 'not probed'
       : verifiedToolSurfaces.length === probes.length
@@ -184,12 +170,34 @@ export async function runDoctor(
     }
   }
 
-  const coverageMatrix = ALL_GUARD_RULES.map((rule) => ({
-    rule,
-    tool: TOOL_ACTIVE_RULES.has(rule) ? toolLabel : 'planned',
-    git: GIT_AND_CI_ACTIVE_RULES.has(rule) ? (gitLayerActive ? 'active' : 'missing') : 'n/a',
-    ci: GIT_AND_CI_ACTIVE_RULES.has(rule) ? (ciLayerActive ? 'configured' : 'missing') : 'planned',
-  }));
+  // Never infer 'active' or 'configured' from config existence alone; rely on empirical probe results.
+  const coverageMatrix = ALL_GUARD_RULES.map((rule) => {
+    const entry = coverageReport?.rules.find((r) => r.rule === rule);
+    const toolCell =
+      !entry || entry.tool !== 'verified'
+        ? 'unverified'
+        : surfaceSummary;
+    const gitCell = TOOL_ONLY_RULES.has(rule)
+      ? 'tool-only (see ADR)'
+      : !gitLayerActive
+        ? 'missing'
+        : entry?.git === 'verified'
+          ? 'verified'
+          : 'unverified';
+    const ciCell = TOOL_ONLY_RULES.has(rule)
+      ? 'tool-only (see ADR)'
+      : !ciLayerActive
+        ? 'missing'
+        : entry?.ci === 'verified'
+          ? 'verified'
+          : 'unverified';
+    return {
+      rule,
+      tool: toolCell,
+      git: gitCell,
+      ci: ciCell,
+    };
+  });
 
   const tokenOverhead: DoctorReport['tokenOverhead'] = {};
   const agentsMd = existsSync(join(repoRoot, 'AGENTS.md')) ? readFileSync(join(repoRoot, 'AGENTS.md'), 'utf8') : '';

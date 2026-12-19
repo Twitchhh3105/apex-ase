@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { openLedger } from '@apex-ase/guard';
+import { openLedger, verifyDetachedPayloadSignature } from '@apex-ase/guard';
 
 export interface ModuleEntry {
   name: string;
@@ -150,6 +150,17 @@ export function disableModule(
     if (!opts.approvedBy?.trim() || !opts.signature?.trim()) {
       throw new Error(
         `Core invariant '${name}' cannot be disabled without a human-signed transaction (--approved-by and --signature required).`,
+      );
+    }
+    const sigCheck = verifyDetachedPayloadSignature(
+      repoRoot,
+      `apex:core-disable:${name}`,
+      opts.signature,
+      { principal: opts.approvedBy },
+    );
+    if (!sigCheck.approved) {
+      throw new Error(
+        `Core invariant '${name}' cannot be disabled: ${sigCheck.reason}`,
       );
     }
     const ledger = openLedger(repoRoot);

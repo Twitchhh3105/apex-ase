@@ -231,7 +231,9 @@ describe('broad-critical-ci exit gates: injected-instructions, lane-escalation, 
     expect(doc.skillsLock.valid).toBe(true);
     expect(doc.tokenOverhead['claude-code']?.withinBudget).toBe(true);
     expect(doc.tokenOverhead['antigravity']?.withinBudget).toBe(true);
-    expect(doc.coverageMatrix.find((r) => r.rule === 'lane-escalation')?.git).toBe('active');
+    // Without running coverage probes, doctor must report 'unverified' (never overclaim active/configured)
+    expect(doc.coverageMatrix.find((r) => r.rule === 'lane-escalation')?.git).toBe('unverified');
+    expect(doc.coverageMatrix.find((r) => r.rule === 'budget-breaker')?.git).toBe('tool-only (see ADR)');
 
     // lane-escalation blocks sensitive path modification in focused lane
     const esc = evaluateGuardEvent({
@@ -364,7 +366,13 @@ describe('broad-critical-ci exit gates: injected-instructions, lane-escalation, 
     const ghGuardTpl = readFileSync(resolve('templates/ci/github/apex-guard.yml'), 'utf8');
     expect(ghGuardTpl).toContain('.apex/bin/apex-guard.mjs --ci');
     expect(ghGuardTpl).toContain('0000000000000000000000000000000000000000');
+    expect(ghGuardTpl).toContain('APEX_PR_LABELS');
     expect(ghGuardTpl).not.toContain('hashFiles(');
+
+    const ghGatesTpl = readFileSync(resolve('templates/ci/github/apex-gates.yml'), 'utf8');
+    expect(ghGatesTpl).not.toContain('--dry-run');
+    const glGuardTpl = readFileSync(resolve('templates/ci/gitlab/apex-guard.yml'), 'utf8');
+    expect(glGuardTpl).not.toContain('--dry-run');
 
     // Custom --ci-setup renders into workflow and persists across updateApex
     const repo = makeDemoRepo('demo-ts');

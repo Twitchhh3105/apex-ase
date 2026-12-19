@@ -272,7 +272,7 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
       .filter(Boolean);
   }
 
-  // Filter harnesses if explicitly requested; otherwise use detected, falling back to both wave 1 harnesses if none detected
+  // Filter harnesses if explicitly requested; otherwise use detected, falling back to installed adapters
   let chosenHarnessIds =
     options.harnesses && options.harnesses.length > 0
       ? options.harnesses

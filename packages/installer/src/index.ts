@@ -2,6 +2,13 @@ export { applyManagedBlock, removeManagedBlock, type BlockFormat } from './manag
 export { vetSkill, vetLogFile, sha256Hex, type VetFinding, type VetReport, type VetLogReport } from './vet.js';
 export { runDoctor, type DoctorReport } from './doctor.js';
 export {
+  runCoverageVerification,
+  loadCoverageReport,
+  type CoverageReport,
+  type CoverageStatus,
+  type RuleCoverageVerification,
+} from './coverage-probe.js';
+export {
   detectWorkspace,
   installApex,
   updateApex,

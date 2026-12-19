@@ -69,10 +69,10 @@ jobs:
         run: __APEX_CI_SETUP__
       - name: Resolve and run stack gates for broad lane
         if: github.event_name == 'pull_request'
-        run: npx --no-install apex gates --lane broad --dry-run
+        run: npx --no-install apex gates --lane broad
       - name: Run incremental mutation and strict gates for critical lane
         if: contains(github.event.pull_request.labels.*.name, 'apex:lane-critical')
-        run: npx --no-install apex gates --lane critical --dry-run
+        run: npx --no-install apex gates --lane critical
       - name: Nightly property-based test schedule
         if: github.event_name == 'schedule'
-        run: npx --no-install apex gates --lane broad --dry-run
+        run: npx --no-install apex gates --lane broad

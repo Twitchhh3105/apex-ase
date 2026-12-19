@@ -49,7 +49,7 @@ apex_stack_gates:
     COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
   script:
     - __APEX_CI_SETUP__
-    - npx --no-install apex gates --lane broad --dry-run
+    - npx --no-install apex gates --lane broad
 
 apex_sast_semgrep:
   stage: sast

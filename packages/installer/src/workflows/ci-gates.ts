@@ -40,6 +40,7 @@ export interface StackGatesResult {
   ok: boolean;
   lane: LaneId;
   executed: Array<{ label: string; command: string; exitCode: number }>;
+  skipped: Array<{ label: string; command: string; reason: string }>;
   planned: Array<{ label: string; command: string }>;
 }
 
@@ -375,11 +376,30 @@ function hasContractFiles(absRoot: string): boolean {
   return hits.length > 0;
 }
 
+function isGateToolAvailable(command: string, repoRoot: string): boolean {
+  const tokens = command.trim().split(/\s+/);
+  const bin = tokens[0] === 'pnpm' || tokens[0] === 'npx' || tokens[0] === 'uv'
+    ? tokens.find((t, idx) => idx > 0 && !t.startsWith('-') && t !== 'exec' && t !== 'run') ?? tokens[0]
+    : tokens[0];
+
+  if (!bin) return false;
+  if (bin === 'depcruise' && !existsSync(join(repoRoot, '.dependency-cruiser.cjs')) && !existsSync(join(repoRoot, '.dependency-cruiser.js'))) {
+    return false;
+  }
+  const localNodeBin = join(repoRoot, 'node_modules', '.bin', process.platform === 'win32' ? `${bin}.cmd` : bin);
+  if (existsSync(localNodeBin)) return true;
+
+  const probeCmd = process.platform === 'win32' ? 'where' : 'which';
+  const res = spawnSync(probeCmd, [bin], { cwd: repoRoot, stdio: 'ignore' });
+  return res.status === 0;
+}
+
 export async function runStackGates(
   repoRoot: string,
   opts: {
     lane: LaneId;
     dryRun?: boolean;
+    strict?: boolean;
     execFn?: (cmd: string, cwd: string) => number;
     kitRoot?: string;
   },
@@ -418,6 +438,7 @@ export async function runStackGates(
   }
 
   const executed: Array<{ label: string; command: string; exitCode: number }> = [];
+  const skipped: Array<{ label: string; command: string; reason: string }> = [];
   let ok = true;
 
   if (!opts.dryRun) {
@@ -425,11 +446,17 @@ export async function runStackGates(
       opts.execFn ??
       ((cmd: string, cwd: string) => spawnSync(cmd, { cwd, shell: true, stdio: 'inherit', timeout: 120_000 }).status ?? 1);
     for (const item of planned) {
+      if (!opts.execFn && !isGateToolAvailable(item.command, absRoot)) {
+        const reason = `Optional gate tool not installed or configured locally for '${item.label}'.`;
+        skipped.push({ ...item, reason });
+        if (opts.strict) ok = false;
+        continue;
+      }
       const code = execFn(item.command, absRoot);
       executed.push({ ...item, exitCode: code });
       if (code !== 0) ok = false;
     }
   }
 
-  return { ok, lane: opts.lane, executed, planned };
+  return { ok, lane: opts.lane, executed, skipped, planned };
 }

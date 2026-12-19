@@ -3,7 +3,7 @@ import { existsSync, cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, write
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { evaluateGuardEvent, openLedger } from '../../packages/guard/src/index.js';
+import { evaluateGuardEvent, openLedger, signPayloadWithSshKey } from '../../packages/guard/src/index.js';
 import { runGuardCli } from '../../packages/guard/src/cli.js';
 import {
   disableModule,
@@ -206,7 +206,24 @@ describe('four-modes exit gate: four usage modes, /apex entrypoint, module flex,
     execFileSync('git', ['reset', '-q', '--', '.apex/config.yaml'], { cwd: repo, stdio: 'ignore' });
     writeFileSync(configPath, prevConfig, 'utf8');
 
-    disableModule(repo, 'test-integrity', { approvedBy: 'lead-eng', signature: 'sig-abc' });
+    // Arbitrary signature string must be rejected
+    expect(() => disableModule(repo, 'test-integrity', { approvedBy: 'owner@apex.local', signature: 'sig-abc' })).toThrow(/SSH detached signature/);
+
+    // Real SSH key registered in .apex/approvers succeeds; foreign key is rejected
+    const keyDir = mkdtempSync(join(tmpdir(), 'apex-fm-keys-'));
+    tempDirs.push(keyDir);
+    execFileSync('ssh-keygen', ['-t', 'ed25519', '-N', '', '-C', 'owner@apex.local', '-f', join(keyDir, 'trusted')], { stdio: 'ignore' });
+    execFileSync('ssh-keygen', ['-t', 'ed25519', '-N', '', '-C', 'foreign@apex.local', '-f', join(keyDir, 'foreign')], { stdio: 'ignore' });
+    const trustedPub = readFileSync(join(keyDir, 'trusted.pub'), 'utf8').trim();
+    writeFileSync(join(repo, '.apex', 'approvers'), `owner@apex.local ${trustedPub}\n`, 'utf8');
+    execFileSync('git', ['add', '.apex/approvers'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['commit', '--no-verify', '-m', 'chore: register approver key for test'], { cwd: repo, stdio: 'ignore' });
+
+    const foreignSig = signPayloadWithSshKey('apex:core-disable:test-integrity', join(keyDir, 'foreign'));
+    expect(() => disableModule(repo, 'test-integrity', { approvedBy: 'owner@apex.local', signature: foreignSig })).toThrow(/verification failed/);
+
+    const trustedSig = signPayloadWithSshKey('apex:core-disable:test-integrity', join(keyDir, 'trusted'));
+    disableModule(repo, 'test-integrity', { approvedBy: 'owner@apex.local', signature: trustedSig });
     const ledger = openLedger(repo);
     try {
       expect(ledger.hasApprovedCriteriaChange('core:test-integrity')).toBe(true);

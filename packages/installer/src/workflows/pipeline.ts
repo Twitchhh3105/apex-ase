@@ -7,6 +7,7 @@ import {
   evaluateGuardEventAsync,
   openLedger,
   sanitizeUntrustedLog,
+  verifyDetachedPayloadSignature,
   type GuardEvent,
   type HeadlessRun,
   type LaneId,
@@ -81,6 +82,29 @@ function slugifyChangeId(request: string): string {
   return `chg-${slug || 'task'}`;
 }
 
+function writeCommittedChangeState(repoRoot: string, changeId: string): void {
+  const ledgerPath = join(repoRoot, '.apex', 'ledger.db');
+  const changeDir = join(repoRoot, 'changes', changeId);
+  if (!existsSync(ledgerPath) || !existsSync(changeDir)) return;
+  const ledger = openLedger(repoRoot);
+  try {
+    const ch = ledger.getChange(changeId);
+    if (!ch) return;
+    const evRows = ledger.listEvidenceForChange(changeId);
+    const snapshot = {
+      changeId: ch.id,
+      lane: ch.lane,
+      phase: ch.phase,
+      hasRedTest: ledger.hasRedTestEvidence(ch.id),
+      evidence: evRows.map((r) => ({ criterion: r.criterion, status: r.status })),
+      updatedAt: new Date().toISOString(),
+    };
+    writeFileSync(join(changeDir, 'state.json'), JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+  } finally {
+    ledger.close();
+  }
+}
+
 export function createSpec(
   repoRoot: string,
   request: string,
@@ -121,6 +145,7 @@ export function createSpec(
     } finally {
       ledger.close();
     }
+    writeCommittedChangeState(repoRoot, changeId);
   }
 
   return {
@@ -162,6 +187,23 @@ export function lockCriteria(
     throw new Error(`No @req:<slug> criteria found in ${specPathOrChangeDir}`);
   }
 
+  if (lane === 'broad' || lane === 'critical') {
+    const sortedDigestInput = criteria
+      .map((c) => `${c.id}:${c.sha256}`)
+      .sort()
+      .join('\n');
+    const digest = sha256Hex(sortedDigestInput);
+    const sigCheck = verifyDetachedPayloadSignature(
+      repoRoot,
+      `apex:lock-criteria:${digest}`,
+      opts.signature!,
+      { principal: opts.approvedBy },
+    );
+    if (!sigCheck.approved) {
+      throw new Error(`Lane ${lane} criteria lock rejected: ${sigCheck.reason}`);
+    }
+  }
+
   const lockPath = join(repoRoot, '.apex', 'criteria.lock');
   mkdirSync(dirname(lockPath), { recursive: true });
   let existing: { version?: string; lockedTests?: string[]; criteria?: Array<{ id: string; text: string; sha256: string }> } =
@@ -199,6 +241,7 @@ export function lockCriteria(
     } finally {
       ledger.close();
     }
+    writeCommittedChangeState(repoRoot, opts.changeId);
   }
 
   return { lockFile: '.apex/criteria.lock', lockedCount: criteria.length };
@@ -270,6 +313,7 @@ export function sliceSpec(
     } finally {
       ledger.close();
     }
+    writeCommittedChangeState(repoRoot, changeId);
   }
 
   return { changeId, tasks: parsedTasks, outFile: outRel };
@@ -350,6 +394,7 @@ export function runBuildStep(
     } finally {
       ledger.close();
     }
+    writeCommittedChangeState(repoRoot, opts.changeId);
   }
 
   return { ok: true, recordedRed, evidenceOut: evRel };
@@ -543,6 +588,7 @@ export async function runAudit(
     } finally {
       ledger.close();
     }
+    writeCommittedChangeState(repoRoot, opts.changeId);
   }
 
   return { verdict, changeId: opts.changeId, reasons, guardRule, auditorHarness, crossFamilyUsed, outFile: outRel };
@@ -641,6 +687,7 @@ export function runVerify(
     } finally {
       ledger.close();
     }
+    writeCommittedChangeState(repoRoot, opts.changeId);
   }
 
   return { ok, fast: Boolean(opts.fast), executed, escalatedLane };
