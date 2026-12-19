@@ -9,26 +9,47 @@ apex_guard_ci:
   image: node:24-slim
   variables:
     GIT_DEPTH: "0"
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
   script:
-    - npx --yes apex-guard --ci --base "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-HEAD~1}" --head "${CI_COMMIT_SHA:-HEAD}"
+    - __APEX_CI_SETUP__
+    - |
+      BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"
+      HEAD_SHA="${CI_COMMIT_SHA:-HEAD}"
+      if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+        node .apex/bin/apex-guard.mjs --ci --head "$HEAD_SHA"
+      else
+        node .apex/bin/apex-guard.mjs --ci --base "$BASE_SHA" --head "$HEAD_SHA"
+      fi
 
 apex_spec_gates:
   stage: spec-gates
   image: node:24-slim
   variables:
     GIT_DEPTH: "0"
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
   script:
-    - npx --yes apex spec-lint
-    - npx --yes apex drift-check --base "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-HEAD~1}" --head "${CI_COMMIT_SHA:-HEAD}"
-    - npx --yes apex spec-coverage
-    - npx --yes apex deps-exist --base "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-HEAD~1}" --head "${CI_COMMIT_SHA:-HEAD}"
-    - npx --yes apex-dev style-check --all
+    - __APEX_CI_SETUP__
+    - npx --no-install apex spec-lint
+    - |
+      BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"
+      HEAD_SHA="${CI_COMMIT_SHA:-HEAD}"
+      if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+        npx --no-install apex drift-check --base "$BASE_SHA" --head "$HEAD_SHA"
+        npx --no-install apex deps-exist --base "$BASE_SHA" --head "$HEAD_SHA"
+      else
+        npx --no-install apex deps-exist --all
+      fi
+    - npx --no-install apex spec-coverage
+    - npx --no-install apex-dev style-check --all
 
 apex_stack_gates:
   stage: stack-gates
   image: node:24-slim
+  variables:
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
   script:
-    - npx --yes apex gates --lane broad --dry-run
+    - __APEX_CI_SETUP__
+    - npx --no-install apex gates --lane broad --dry-run
 
 apex_sast_semgrep:
   stage: sast

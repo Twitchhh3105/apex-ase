@@ -17,24 +17,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - name: Prepare dependencies
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: __APEX_CI_SETUP__
       - name: Spec lint
-        run: npx --yes apex spec-lint
+        run: npx --no-install apex spec-lint
       - name: Behavioral drift check
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            npx --yes apex drift-check --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}"
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            npx --no-install apex drift-check --base "$BASE_SHA" --head "$HEAD_SHA"
           fi
       - name: Strict spec coverage
-        run: npx --yes apex spec-coverage
+        run: npx --no-install apex spec-coverage
       - name: Dependency integrity gate
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            npx --yes apex deps-exist --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}"
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            npx --no-install apex deps-exist --base "$BASE_SHA" --head "$HEAD_SHA"
           else
-            npx --yes apex deps-exist --all
+            npx --no-install apex deps-exist --all
           fi
       - name: Descriptive terminology check
-        run: npx --yes apex-dev style-check --all
+        run: npx --no-install apex-dev style-check --all
       - name: Lane label protection reminder
         if: github.event_name == 'pull_request' && github.event.action == 'labeled'
         run: |
@@ -55,12 +63,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - name: Prepare dependencies
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: __APEX_CI_SETUP__
       - name: Resolve and run stack gates for broad lane
         if: github.event_name == 'pull_request'
-        run: npx --yes apex gates --lane broad --dry-run
+        run: npx --no-install apex gates --lane broad --dry-run
       - name: Run incremental mutation and strict gates for critical lane
         if: contains(github.event.pull_request.labels.*.name, 'apex:lane-critical')
-        run: npx --yes apex gates --lane critical --dry-run
+        run: npx --no-install apex gates --lane critical --dry-run
       - name: Nightly property-based test schedule
         if: github.event_name == 'schedule'
-        run: npx --yes apex gates --lane broad --dry-run
+        run: npx --no-install apex gates --lane broad --dry-run

@@ -32,6 +32,7 @@ export interface InstallOptions {
   harnesses?: string[];
   stacks?: string[];
   ci?: 'github' | 'gitlab' | 'both';
+  ciSetup?: string;
   genericCommands?: {
     format?: string;
     typecheck?: string;
@@ -211,6 +212,48 @@ export async function detectWorkspace(repoRoot: string, kitRoot?: string): Promi
   return { stacks: detectedStacks, harnesses: detectedHarnesses };
 }
 
+function resolveDefaultCiSetup(repoRoot: string, chosenStacks: StackDetection[]): string {
+  if (existsSync(join(repoRoot, 'pnpm-lock.yaml')) || existsSync(join(repoRoot, 'pnpm-workspace.yaml'))) {
+    return 'corepack pnpm install --frozen-lockfile';
+  }
+  if (existsSync(join(repoRoot, 'yarn.lock'))) {
+    return 'yarn install --frozen-lockfile';
+  }
+  if (existsSync(join(repoRoot, 'bun.lockb')) || existsSync(join(repoRoot, 'bun.lock'))) {
+    return 'bun install --frozen-lockfile';
+  }
+  if (existsSync(join(repoRoot, 'package-lock.json'))) {
+    return 'npm ci';
+  }
+  if (existsSync(join(repoRoot, 'uv.lock'))) {
+    return 'uv sync --frozen';
+  }
+  if (existsSync(join(repoRoot, 'poetry.lock'))) {
+    return 'poetry install --no-interaction';
+  }
+  if (chosenStacks.some((s) => s.id === 'ts-js')) {
+    return 'npm ci';
+  }
+  if (chosenStacks.some((s) => s.id === 'python')) {
+    return 'python -m pip install -r requirements.txt';
+  }
+  return 'npm ci';
+}
+
+function readExistingCiSetup(repoRoot: string): string | undefined {
+  const stackLockPath = join(repoRoot, '.apex', 'stack.lock');
+  if (!existsSync(stackLockPath)) return undefined;
+  try {
+    const parsed = parseYaml(readFileSync(stackLockPath, 'utf8')) as { ciSetup?: unknown };
+    if (typeof parsed?.ciSetup === 'string' && parsed.ciSetup.trim().length > 0) {
+      return parsed.ciSetup.trim();
+    }
+  } catch {
+    // fall back to default detection
+  }
+  return undefined;
+}
+
 export async function installApex(options: InstallOptions): Promise<InstallResult> {
   const start = performance.now();
   const repoRoot = resolve(options.repoRoot);
@@ -314,9 +357,12 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
     });
   }
 
+  const ciSetup = options.ciSetup?.trim() || readExistingCiSetup(repoRoot) || resolveDefaultCiSetup(repoRoot, chosenStacks);
+
   const stackLockPayload: Record<string, unknown> = {
     version: '1',
     profile,
+    ciSetup,
     stacks: chosenStacks.map((s) => {
       const pack = stacks.find((p) => p.id === s.id);
       const cmds = pack?.commands(repoRoot);
@@ -366,17 +412,20 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
 
   // CI enforcement workflow (required invariant floor across all profiles)
   const ciChoice = options.ci ?? 'github';
+  const renderCiTemplate = (relTemplate: string): string =>
+    readTemplate(kitRoot, relTemplate).replace(/__APEX_CI_SETUP__/g, ciSetup);
+
   if (ciChoice === 'github' || ciChoice === 'both') {
     plannedChanges.push({
       path: '.github/workflows/apex-guard.yml',
       action: 'upsert',
-      content: readTemplate(kitRoot, 'ci/github/apex-guard.yml'),
+      content: renderCiTemplate('ci/github/apex-guard.yml'),
     });
     if (profile === 'standard' || profile === 'full') {
       plannedChanges.push({
         path: '.github/workflows/apex-gates.yml',
         action: 'upsert',
-        content: readTemplate(kitRoot, 'ci/github/apex-gates.yml'),
+        content: renderCiTemplate('ci/github/apex-gates.yml'),
       });
     }
   }
@@ -384,7 +433,7 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
     plannedChanges.push({
       path: '.gitlab-ci.yml',
       action: 'upsert',
-      content: readTemplate(kitRoot, 'ci/gitlab/apex-guard.yml'),
+      content: renderCiTemplate('ci/gitlab/apex-guard.yml'),
     });
   }
 

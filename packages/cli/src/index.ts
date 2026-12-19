@@ -42,7 +42,7 @@ function printUsage(): void {
   console.log(`APEX-ASE CLI
 
 Usage:
-  apex init [--yes] [--dry-run] [--profile minimal|standard|full] [--harness <ids>] [--stack <ids>] [--ci github|gitlab|both]
+  apex init [--yes] [--dry-run] [--profile minimal|standard|full] [--harness <ids>] [--stack <ids>] [--ci github|gitlab|both] [--ci-setup "<cmd>"]
   apex update | uninstall
   apex add <stack|harness> <name> | apex remove <stack|harness> <name>
   apex doctor [--probe] [--json]
@@ -153,12 +153,12 @@ const VALUE_FLAGS = new Set([
   '--signature',
   '--evidence',
   '--ci',
+  '--ci-setup',
   '--answer',
   '--decision-title',
   '--decision-summary',
   '--verify',
   '--summary',
-  '--log',
   '--builder-harness',
   '--base',
   '--head',
@@ -215,7 +215,8 @@ export async function runCli(argv: string[]): Promise<number> {
     }
 
     const ciArg = parseFlagValue(rest, '--ci') as 'github' | 'gitlab' | 'both' | undefined;
-    const res = await installApex({ repoRoot, profile, yes: true, dryRun, harnesses, stacks, ci: ciArg, genericCommands });
+    const ciSetupArg = parseFlagValue(rest, '--ci-setup');
+    const res = await installApex({ repoRoot, profile, yes: true, dryRun, harnesses, stacks, ci: ciArg, ciSetup: ciSetupArg, genericCommands });
     if (dryRun) {
       console.log(`Dry run (profile=${res.profile}):`);
       for (const d of res.diffs) console.log(`  [${d.status}] ${d.path}`);
@@ -269,7 +270,7 @@ export async function runCli(argv: string[]): Promise<number> {
   if (cmd === 'vet') {
     const logFlag = rest.includes('--log');
     const pos = collectPositionalArgs(rest, VALUE_FLAGS);
-    const target = parseFlagValue(rest, '--log') ?? pos[0];
+    const target = pos[0];
     if (!target) {
       console.error('Usage: apex vet <path> [--add] [--log] [--json]');
       return 1;
