@@ -3,7 +3,7 @@
 > Last verified: **2026-12-18**  
 > Verification policy: Every entry below was verified directly against local CLI `--help`, local Antigravity built-in customization docs, official web documentation, and live `apex doctor --probe` execution.
 
-## 1. Wave 1 Mapping and Verified Facts
+## 1. Initial Release Mapping and Verified Facts
 
 | Component | Claude Code (`claude 2.1.329`) | Antigravity 2.0 (`CLI`, `IDE`, `Desktop`) |
 |---|---|---|
