@@ -4,10 +4,10 @@ import { parse as parseYaml } from 'yaml';
 import type { LaneId } from '@apex-ase/guard';
 
 export interface RouteSignals {
-  S1_scope: { fileCount: number; files: string[]; laneFloor: LaneId };
-  S2_ambiguity: { score: 0 | 1 | 2 | 3; rationale: string };
-  S3_contractsOrDb: { triggered: boolean; matched: string[] };
-  S4_sensitivePaths: { triggered: boolean; matched: string[] };
+  scope: { fileCount: number; files: string[]; laneFloor: LaneId };
+  ambiguity: { score: 0 | 1 | 2 | 3; rationale: string };
+  contractTouch: { triggered: boolean; matched: string[] };
+  sensitivePath: { triggered: boolean; matched: string[] };
 }
 
 export interface RouteDecision {
@@ -20,7 +20,7 @@ export interface RouteDecision {
   createdAt: string;
 }
 
-const LANE_ORDER: Record<LaneId, number> = { T0: 0, T1: 1, T2: 2, T3: 3 };
+const LANE_ORDER: Record<LaneId, number> = { tiny: 0, focused: 1, broad: 2, critical: 3 };
 
 function maxLane(a: LaneId, b: LaneId): LaneId {
   return LANE_ORDER[a] >= LANE_ORDER[b] ? a : b;
@@ -41,9 +41,9 @@ function loadRiskZones(repoRoot: string): string[] {
     return ['**/auth/**', '**/security/**', '**/crypto/**', '**/migrations/**', '**/schema/**', '**/billing/**', '.github/workflows/**'];
   }
   try {
-    const parsed = parseYaml(readFileSync(rzPath, 'utf8')) as { t3_paths?: unknown };
-    if (Array.isArray(parsed?.t3_paths)) {
-      return parsed.t3_paths.filter((x): x is string => typeof x === 'string');
+    const parsed = parseYaml(readFileSync(rzPath, 'utf8')) as { critical_paths?: unknown };
+    if (Array.isArray(parsed?.critical_paths)) {
+      return parsed.critical_paths.filter((x): x is string => typeof x === 'string');
     }
   } catch {
     // fallback defaults
@@ -83,42 +83,37 @@ export function routeRequest(
   const files = (opts.files ?? []).map((f) => f.replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean);
   const fileCount = files.length;
 
-  // S1: scope floor
-  const s1Lane: LaneId = fileCount > 15 ? 'T3' : fileCount > 5 ? 'T2' : fileCount > 1 ? 'T1' : 'T0';
+  const scopeLane: LaneId = fileCount > 15 ? 'critical' : fileCount > 5 ? 'broad' : fileCount > 1 ? 'focused' : 'tiny';
+  const ambiguity = scoreAmbiguity(request);
 
-  // S2: ambiguity 0-3
-  const s2 = scoreAmbiguity(request);
-
-  // S3: contracts or DB paths/keywords
   const contractPathRe = /(?:^|\/)(?:openapi[^/]*|swagger[^/]*|.*\.proto|.*\.sql|migrations\/.*|schema\/.*|contracts\/.*|.*\.pact\.json)$/i;
   const contractKeywordRe = /\b(?:database\s+migration|sql\s+schema|breaking\s+api|openapi|graphql\s+schema|protobuf|contract\s+change)\b/i;
-  const s3Matched = files.filter((f) => contractPathRe.test(f));
-  if (contractKeywordRe.test(request) && s3Matched.length === 0) {
-    s3Matched.push('request:contract-or-db-keyword');
+  const contractMatched = files.filter((f) => contractPathRe.test(f));
+  if (contractKeywordRe.test(request) && contractMatched.length === 0) {
+    contractMatched.push('request:contract-or-db-keyword');
   }
-  const s3Triggered = s3Matched.length > 0;
+  const contractTriggered = contractMatched.length > 0;
 
-  // S4: sensitive risk zones
   const riskGlobs = loadRiskZones(repoRoot);
   const riskRegexes = riskGlobs.map((g) => ({ glob: g, re: globToRegex(g) }));
-  const s4Matched: string[] = [];
+  const sensitiveMatched: string[] = [];
   for (const f of files) {
-    if (riskRegexes.some((r) => r.re.test(f))) s4Matched.push(f);
+    if (riskRegexes.some((r) => r.re.test(f))) sensitiveMatched.push(f);
   }
   if (/\b(?:auth|authentication|oauth|jwt|encryption|crypto|billing|payment|secret\s+rotation)\b/i.test(request)) {
-    s4Matched.push('request:sensitive-domain');
+    sensitiveMatched.push('request:sensitive-domain');
   }
-  const s4Triggered = s4Matched.length > 0;
+  const sensitiveTriggered = sensitiveMatched.length > 0;
 
-  let deterministicFloor: LaneId = s1Lane;
-  if (s3Triggered) deterministicFloor = maxLane(deterministicFloor, 'T2');
-  if (s4Triggered) deterministicFloor = maxLane(deterministicFloor, 'T3');
+  let deterministicFloor: LaneId = scopeLane;
+  if (contractTriggered) deterministicFloor = maxLane(deterministicFloor, 'broad');
+  if (sensitiveTriggered) deterministicFloor = maxLane(deterministicFloor, 'critical');
 
-  let heuristicLane: LaneId = s1Lane;
-  if (s2.score >= 3) heuristicLane = maxLane(heuristicLane, 'T3');
-  else if (s2.score === 2) heuristicLane = maxLane(heuristicLane, 'T2');
-  else if (s2.score === 1 || /\b(?:feature|endpoint|add|implement|spec|validate)\b/i.test(request)) {
-    heuristicLane = maxLane(heuristicLane, 'T1');
+  let heuristicLane: LaneId = scopeLane;
+  if (ambiguity.score >= 3) heuristicLane = maxLane(heuristicLane, 'critical');
+  else if (ambiguity.score === 2) heuristicLane = maxLane(heuristicLane, 'broad');
+  else if (ambiguity.score === 1 || /\b(?:feature|endpoint|add|implement|spec|validate)\b/i.test(request)) {
+    heuristicLane = maxLane(heuristicLane, 'focused');
   }
 
   const computedLane = maxLane(deterministicFloor, heuristicLane);
@@ -142,10 +137,10 @@ export function routeRequest(
     overridden,
     overrideReason: opts.reason,
     signals: {
-      S1_scope: { fileCount, files, laneFloor: s1Lane },
-      S2_ambiguity: s2,
-      S3_contractsOrDb: { triggered: s3Triggered, matched: s3Matched },
-      S4_sensitivePaths: { triggered: s4Triggered, matched: s4Matched },
+      scope: { fileCount, files, laneFloor: scopeLane },
+      ambiguity,
+      contractTouch: { triggered: contractTriggered, matched: contractMatched },
+      sensitivePath: { triggered: sensitiveTriggered, matched: sensitiveMatched },
     },
     createdAt: new Date().toISOString(),
   };

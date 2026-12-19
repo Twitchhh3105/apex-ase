@@ -1,5 +1,5 @@
 name: apex-route
-layer: L0
+group: routing
 standalone: true
 inputs:
   - name: request
@@ -11,7 +11,7 @@ inputs:
 outputs:
   - path: .apex/state/route.json
     format: json
-    description: Computed risk lane, deterministic signals S1-S4, and override rationale.
+    description: Computed risk lane, deterministic routing signals, and override rationale.
 fallbacks:
   noLedger: Emit route.json directly without creating a change row.
   noLsp: Use path globs and .apex/risk-zones.yaml for deterministic checks.

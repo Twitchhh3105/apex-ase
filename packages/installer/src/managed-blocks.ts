@@ -2,9 +2,9 @@ export type BlockFormat = 'markdown' | 'hash' | 'json';
 
 function markers(format: 'markdown' | 'hash'): { begin: string; end: string } {
   if (format === 'hash') {
-    return { begin: '# apex:begin v1', end: '# apex:end' };
+    return { begin: '# apex:begin', end: '# apex:end' };
   }
-  return { begin: '<!-- apex:begin v1 -->', end: '<!-- apex:end -->' };
+  return { begin: '<!-- apex:begin -->', end: '<!-- apex:end -->' };
 }
 
 export function applyManagedBlock(existing: string | null, body: string, format: BlockFormat): string {

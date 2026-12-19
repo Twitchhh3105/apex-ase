@@ -1,5 +1,5 @@
 name: apex-build
-layer: L4
+group: verification
 standalone: true
 inputs:
   - name: task
@@ -10,6 +10,6 @@ outputs:
     format: json
     description: Recorded build step and red-test execution metadata.
 fallbacks:
-  noLedger: Record build evidence to .apex/state/build-evidence.json; G9 phase gates are skipped in standalone mode.
+  noLedger: Record build evidence to .apex/state/build-evidence.json; phase-gate is skipped in standalone mode.
   noLsp: Use repository search and stack test runners directly.
   noSecondHarness: Builder executes locally without requiring a second harness.

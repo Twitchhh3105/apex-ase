@@ -76,15 +76,15 @@ export function createSpec(
   const dirAbs = join(repoRoot, dirRel);
   mkdirSync(dirAbs, { recursive: true });
 
-  const reqId = 'REQ-001';
-  const reqText = `Deliver requested behavior: ${request.trim()}`;
-  const req2Id = 'REQ-002';
-  const req2Text = 'Verify behavior with automated tests and deterministic guard checks.';
+  const reqPrimary = 'req:deliver-requested-behavior';
+  const reqPrimaryText = `Deliver requested behavior: ${request.trim()}`;
+  const reqVerify = 'req:verify-with-automated-tests';
+  const reqVerifyText = 'Verify behavior with automated tests and deterministic guard checks.';
 
   const intentMd = `# Intent: ${changeId}\n\n## Request\n${request.trim()}\n\n## Goal\nImplement the requested change cleanly with test-first evidence and minimal blast radius.\n`;
-  const deltaMd = `# Delta Spec: ${changeId}\n\n## Scenarios\n- **@${reqId}**: ${reqText}\n- **@${req2Id}**: ${req2Text}\n`;
+  const deltaMd = `# Delta Spec: ${changeId}\n\n## Scenarios\n- **@${reqPrimary}**: ${reqPrimaryText}\n- **@${reqVerify}**: ${reqVerifyText}\n`;
   const designMd = `# Design: ${changeId}\n\n## Approach\n- Follow repository conventions and stack commands in \`.apex/stack.lock\`.\n- Keep changes scoped to vertical slices with clear path claims.\n`;
-  const tasksMd = `# Tasks: ${changeId}\n\n- [ ] **T1-1**: Add failing test covering @${reqId} and @${req2Id}\n- [ ] **T1-2**: Implement minimal production code to pass tests\n`;
+  const tasksMd = `# Tasks: ${changeId}\n\n- [ ] **write-failing-test**: Add failing test covering @${reqPrimary} and @${reqVerify}\n- [ ] **implement-minimal-change**: Implement minimal production code to pass tests\n`;
 
   const writtenFiles = [
     `${dirRel}/intent.md`,
@@ -113,8 +113,8 @@ export function createSpec(
     dir: dirRel,
     files: writtenFiles,
     requirements: [
-      { id: reqId, text: reqText, hash: sha256Hex(reqText) },
-      { id: req2Id, text: req2Text, hash: sha256Hex(req2Text) },
+      { id: reqPrimary, text: reqPrimaryText, hash: sha256Hex(reqPrimaryText) },
+      { id: reqVerify, text: reqVerifyText, hash: sha256Hex(reqVerifyText) },
     ],
   };
 }
@@ -130,21 +130,21 @@ export function lockCriteria(
     throw new Error(`Spec delta file not found: ${specPathOrChangeDir}`);
   }
 
-  const lane = opts.lane ?? 'T1';
-  if ((lane === 'T2' || lane === 'T3') && (!opts.approvedBy?.trim() || !opts.signature?.trim())) {
+  const lane = opts.lane ?? 'focused';
+  if ((lane === 'broad' || lane === 'critical') && (!opts.approvedBy?.trim() || !opts.signature?.trim())) {
     throw new Error(`Lane ${lane} requires human sign-off (--approved-by and --signature) to lock criteria.`);
   }
 
   const raw = readFileSync(deltaPath, 'utf8');
   const criteria: Array<{ id: string; text: string; sha256: string }> = [];
   for (const line of raw.split(/\r?\n/)) {
-    const m = /@(REQ-[A-Za-z0-9_-]+)/.exec(line);
+    const m = /@(req:[a-z0-9-]+)/.exec(line);
     if (m) {
       criteria.push({ id: m[1], text: line.trim(), sha256: sha256Hex(line.trim()) });
     }
   }
   if (criteria.length === 0) {
-    throw new Error(`No @REQ-xxx criteria found in ${specPathOrChangeDir}`);
+    throw new Error(`No @req:<slug> criteria found in ${specPathOrChangeDir}`);
   }
 
   const lockPath = join(repoRoot, '.apex', 'criteria.lock');
@@ -167,7 +167,7 @@ export function lockCriteria(
         lockedTests: existing.lockedTests ?? [],
         criteria: [...merged.values()],
         lockedAt: new Date().toISOString(),
-        approvedBy: opts.approvedBy ?? 'auto-T1',
+        approvedBy: opts.approvedBy ?? 'auto-focused',
       },
       null,
       2,
@@ -208,7 +208,7 @@ export function sliceSpec(
   for (const line of raw.split(/\r?\n/)) {
     const m = /^\s*-\s*\[[ x]\]\s*(?:\*\*([A-Za-z0-9_-]+)\*\*:\s*)?(.+)$/.exec(line);
     if (m) {
-      const id = m[1] ?? `${changeId}-t${idx}`;
+      const id = m[1] ?? `${changeId}-task-${idx}`;
       const title = m[2].trim();
       const claims = (opts.files ?? []).map((f) => ({ kind: 'path' as const, target: f }));
       parsedTasks.push({ id, title, claims });
@@ -218,7 +218,7 @@ export function sliceSpec(
 
   if (parsedTasks.length === 0) {
     parsedTasks.push({
-      id: `${changeId}-t1`,
+      id: `${changeId}-task-primary`,
       title: 'Implement specified delta slice',
       claims: (opts.files ?? []).map((f) => ({ kind: 'path' as const, target: f })),
     });
@@ -283,9 +283,9 @@ export function runBuildStep(
 
   const evidencePayload = {
     changeId: opts.changeId ?? 'standalone',
-    taskId: opts.taskId ?? `${opts.changeId ?? 'standalone'}-t1`,
+    taskId: opts.taskId ?? `${opts.changeId ?? 'standalone'}-task-primary`,
     status: 'fail',
-    criterionId: 'TDD-RED-1',
+    criterion: 'tdd-red-test',
     command: cmd || 'pending-red-test',
     exitCode,
     recordedAt: new Date().toISOString(),
@@ -302,7 +302,7 @@ export function runBuildStep(
       const ch = ledger.getChange(opts.changeId);
       if (ch) {
         const tasks = ledger.listTasks(opts.changeId);
-        const taskId = opts.taskId ?? tasks[0]?.id ?? `${opts.changeId}-t1`;
+        const taskId = opts.taskId ?? tasks[0]?.id ?? `${opts.changeId}-task-primary`;
         if (!tasks.some((t) => t.id === taskId)) {
           ledger.createTask({
             id: taskId,
@@ -320,14 +320,14 @@ export function runBuildStep(
           ledger.recordEvidence(
             {
               task_id: taskId,
-              criterion_id: 'TDD-RED-1',
+              criterion: 'tdd-red-test',
               status: 'fail',
               command: cmd,
               exit_code: exitCode,
               log_path: evRel,
               audit_run_id: null,
             },
-            'builder',
+            'verify',
           );
         }
         ledger.updateChangePhase(opts.changeId, 'building');
@@ -344,7 +344,7 @@ export async function runAudit(
   repoRoot: string,
   opts: { changeId?: string; diffPath?: string; criteriaPath?: string; outPath?: string } = {},
 ): Promise<AuditOutput> {
-  // Independent read-only auditor defaults to FAIL unless checks prove clean.
+  // Independent read-only auditor defaults to fail unless checks prove clean.
   const reasons: string[] = [];
   let verdict: 'pass' | 'fail' = 'fail';
   let guardRule: string | undefined;
@@ -366,7 +366,7 @@ export async function runAudit(
   }
 
   if (!diffText.trim()) {
-    reasons.push('Empty diff: nothing audited (default FAIL).');
+    reasons.push('Empty diff: nothing audited (default fail).');
   } else {
     const ev: GuardEvent = {
       source: 'ci',
@@ -419,7 +419,7 @@ export async function runAudit(
           ledger.recordEvidence(
             {
               task_id: taskId,
-              criterion_id: 'AUDIT-1',
+              criterion: 'independent-audit',
               status: 'pass',
               command: 'apex audit',
               exit_code: 0,
@@ -488,7 +488,7 @@ export function runVerify(
     }
   }
 
-  // S1 scope verification against git diff --stat (may escalate lane, never downgrade)
+  // Scope verification against git diff (may escalate lane, never downgrade)
   let escalatedLane: LaneId | undefined;
   if (opts.changeId && existsSync(join(repoRoot, '.apex', 'ledger.db'))) {
     let diffFileCount = 0;
@@ -505,11 +505,11 @@ export function runVerify(
     try {
       const ch = ledger.getChange(opts.changeId);
       if (ch) {
-        if (ch.lane === 'T0' && diffFileCount > 1) {
-          escalatedLane = diffFileCount > 5 ? 'T2' : 'T1';
+        if (ch.lane === 'tiny' && diffFileCount > 1) {
+          escalatedLane = diffFileCount > 5 ? 'broad' : 'focused';
           ledger.updateChangeLane(opts.changeId, escalatedLane);
-        } else if (ch.lane === 'T1' && diffFileCount > 5) {
-          escalatedLane = 'T2';
+        } else if (ch.lane === 'focused' && diffFileCount > 5) {
+          escalatedLane = 'broad';
           ledger.updateChangeLane(opts.changeId, escalatedLane);
         }
         const tasks = ledger.listTasks(opts.changeId);
@@ -517,7 +517,7 @@ export function runVerify(
           ledger.recordEvidence(
             {
               task_id: tasks[0].id,
-              criterion_id: 'VERIFY-1',
+              criterion: 'verify-suite',
               status: ok ? 'pass' : 'fail',
               command: opts.fast ? 'apex verify --fast' : 'apex verify',
               exit_code: ok ? 0 : 1,
@@ -550,7 +550,7 @@ export function runApexEntrypoint(
   } = {},
 ): ExecutionPlan {
   const resumed = Boolean(opts.resume);
-  let changeId = opts.resume ?? slugifyChangeId(request);
+  const changeId = opts.resume ?? slugifyChangeId(request);
   let route: RouteDecision;
 
   if (opts.resume) {
@@ -561,7 +561,7 @@ export function runApexEntrypoint(
       route = JSON.parse(existing.route_json) as RouteDecision;
       if (opts.lane) {
         route = routeRequest(repoRoot, route.request, {
-          files: opts.files ?? route.signals.S1_scope.files,
+          files: opts.files ?? route.signals.scope.files,
           laneOverride: opts.lane,
           reason: opts.reason,
           write: !opts.dryRun,
@@ -591,16 +591,27 @@ export function runApexEntrypoint(
   }
 
   const skills =
-    lane === 'T0'
+    lane === 'tiny'
       ? ['apex-route', 'apex-build']
       : ['apex-route', ...(enabled.includes('clarify') ? ['apex-clarify'] : []), 'apex-spec', 'apex-lock', 'apex-slice', 'apex-build', 'apex-audit'];
 
   const gates =
-    lane === 'T0'
-      ? ['G1', 'G2', 'G3', 'G5', 'G6', 'verify:fast']
-      : ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G9', 'tdd', 'audit'];
+    lane === 'tiny'
+      ? ['block-destructive', 'protect-config', 'protect-secrets', 'finish-gate', 'budget-breaker', 'verify:fast']
+      : [
+          'block-destructive',
+          'protect-config',
+          'protect-secrets',
+          'test-integrity',
+          'finish-gate',
+          'budget-breaker',
+          'real-dependencies',
+          'phase-gate',
+          'tdd',
+          'audit',
+        ];
 
-  const humanGates = lane === 'T0' ? 0 : lane === 'T1' ? 1 : 2;
+  const humanGates = lane === 'tiny' ? 0 : lane === 'focused' ? 1 : 2;
   const executedPhases: PhaseId[] = [];
 
   if (!opts.dryRun) {
@@ -616,7 +627,7 @@ export function runApexEntrypoint(
           route_json: JSON.stringify(route),
           harness: existsSync(join(repoRoot, '.claude', 'settings.json')) ? 'claude-code' : 'antigravity',
           surface: 'cli',
-          enforcement_level: existsSync(join(repoRoot, '.apex', 'githooks', 'pre-commit')) ? 'B' : 'none',
+          enforcement_level: existsSync(join(repoRoot, '.apex', 'githooks', 'pre-commit')) ? 'git' : 'none',
         });
         executedPhases.push('routed');
       } else {
@@ -626,7 +637,7 @@ export function runApexEntrypoint(
       ledger.close();
     }
 
-    if (lane !== 'T0' && opts.until !== 'routed') {
+    if (lane !== 'tiny' && opts.until !== 'routed') {
       const phaseOrder: PhaseId[] = ['routed', 'specified', 'locked', 'sliced'];
       const stopIdx = opts.until ? phaseOrder.indexOf(opts.until) : phaseOrder.length - 1;
       const curIdx = phaseOrder.indexOf(currentPhase);
@@ -636,13 +647,13 @@ export function runApexEntrypoint(
         executedPhases.push('specified');
       }
       if (curIdx < 2 && (stopIdx === -1 || stopIdx >= 2)) {
-        if (lane === 'T1') {
-          lockCriteria(repoRoot, `changes/${changeId}`, { changeId, lane: 'T1' });
+        if (lane === 'focused') {
+          lockCriteria(repoRoot, `changes/${changeId}`, { changeId, lane: 'focused' });
           executedPhases.push('locked');
         }
       }
-      if (curIdx < 3 && (stopIdx === -1 || stopIdx >= 3) && lane === 'T1') {
-        sliceSpec(repoRoot, `changes/${changeId}`, { changeId, files: route.signals.S1_scope.files });
+      if (curIdx < 3 && (stopIdx === -1 || stopIdx >= 3) && lane === 'focused') {
+        sliceSpec(repoRoot, `changes/${changeId}`, { changeId, files: route.signals.scope.files });
         executedPhases.push('sliced');
       }
     }

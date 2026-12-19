@@ -38,10 +38,10 @@ Usage:
   apex doctor [--probe] [--json]
   apex vet <path> [--add] [--json]
   apex test skills --standalone [--harness <id>]
-  apex run "<request>" [--lane Tn] [--reason <text>] [--until <phase>] [--resume <id>] [--dry-run] [--files <a,b>]
-  apex route "<request>" [--files <a,b>] [--lane Tn] [--reason <text>] [--out <path>]
-  apex spec "<request>" [--change <id>] [--lane Tn]
-  apex lock <spec-path> [--change <id>] [--lane Tn] [--approved-by <name>] [--signature <sig>]
+  apex run "<request>" [--lane tiny|focused|broad|critical] [--reason <text>] [--until <phase>] [--resume <id>] [--dry-run] [--files <a,b>]
+  apex route "<request>" [--files <a,b>] [--lane tiny|focused|broad|critical] [--reason <text>] [--out <path>]
+  apex spec "<request>" [--change <id>] [--lane tiny|focused|broad|critical]
+  apex lock <spec-path> [--change <id>] [--lane tiny|focused|broad|critical] [--approved-by <name>] [--signature <sig>]
   apex slice <spec-path> [--change <id>] [--files <a,b>]
   apex build [--change <id>] [--task <id>] [--record-red <cmd>]
   apex audit [--change <id>] [--diff <file>] [--criteria <file>] [--out <file>]
@@ -53,11 +53,11 @@ Usage:
 function formatDoctor(report: DoctorReport): string {
   const lines: string[] = [];
   lines.push(`APEX-ASE Doctor (${report.repoRoot})`);
-  lines.push(`Tier B (Git Hooks): ${report.tierB.active ? 'ACTIVE' : 'MISSING'} (core.hooksPath=${report.tierB.hooksPath ?? 'unset'})`);
-  lines.push(`Tier C (CI Gates):  ${report.tierC.active ? 'CONFIGURED' : 'MISSING'} (${report.tierC.workflows.join(', ') || 'none'})`);
+  lines.push(`Git Layer (Hooks): ${report.gitLayer.active ? 'ACTIVE' : 'MISSING'} (core.hooksPath=${report.gitLayer.hooksPath ?? 'unset'})`);
+  lines.push(`CI Layer (Gates):  ${report.ciLayer.active ? 'CONFIGURED' : 'MISSING'} (${report.ciLayer.workflows.join(', ') || 'none'})`);
 
   if (report.probes.length > 0) {
-    lines.push('\nTier A Probes:');
+    lines.push('\nTool Layer Probes:');
     for (const p of report.probes) {
       lines.push(
         `  - ${p.harness}:${p.surface} => ${p.liveEnforcement.toUpperCase()} (wired=${p.hookWired}, canaryBlocked=${p.canaryBlocked}, ${p.latencyMs}ms) — ${p.notes}`,
@@ -65,10 +65,10 @@ function formatDoctor(report: DoctorReport): string {
     }
   }
 
-  lines.push('\nCoverage Matrix (Invariant x Enforcement Tier):');
-  lines.push('  Invariant | Tier A | Tier B | Tier C');
+  lines.push('\nCoverage Matrix (Rule x Enforcement Layer):');
+  lines.push('  Rule              | tool | git | ci');
   for (const row of report.coverageMatrix) {
-    lines.push(`  ${row.invariant.padEnd(9)} | ${row.tierA} | ${row.tierB} | ${row.tierC}`);
+    lines.push(`  ${row.rule.padEnd(17)} | ${row.tool} | ${row.git} | ${row.ci}`);
   }
 
   if (Object.keys(report.tokenOverhead).length > 0) {
@@ -165,7 +165,7 @@ export async function runCli(argv: string[]): Promise<number> {
     if (!yes && !dryRun && process.stdin.isTTY && process.stdout.isTTY) {
       const detected = await detectWorkspace(repoRoot);
       console.log('Detected stacks:', detected.stacks.map((s) => `${s.id} (${s.globs.join(', ')})`).join('; '));
-      console.log('Detected harnesses:', detected.harnesses.map((h) => `${h.id} [${h.surfaces.join(',')}]`).join('; ') || 'none (will install Wave 1 defaults)');
+      console.log('Detected harnesses:', detected.harnesses.map((h) => `${h.id} [${h.surfaces.join(',')}]`).join('; ') || 'none (will install default adapters)');
       const rl = createInterface({ input: process.stdin, output: process.stdout });
       try {
         const profAns = (await rl.question(`Profile [minimal/standard/full] (${profile}): `)).trim();
@@ -196,7 +196,7 @@ export async function runCli(argv: string[]): Promise<number> {
       `APEX-ASE initialized (profile=${res.profile}, ${changed.length} file(s) changed, ${res.diffs.length - changed.length} unchanged, ${res.durationMs}ms).`,
     );
     if (res.doctor) console.log('\n' + formatDoctor(res.doctor));
-    console.log('\nBranch protection tip: require GitHub status check "apex-guard" on main and restrict apex:Tn labels to maintainers.');
+    console.log('\nBranch protection tip: require GitHub status check "apex-guard" on main and restrict apex:lane-* labels to maintainers.');
     return 0;
   }
 
@@ -275,7 +275,7 @@ export async function runCli(argv: string[]): Promise<number> {
     const pos = collectPositionalArgs(rest, VALUE_FLAGS);
     const request = pos.join(' ');
     if (!request) {
-      console.error('Usage: apex route "<request>" [--files a,b] [--lane Tn] [--reason text]');
+      console.error('Usage: apex route "<request>" [--files a,b] [--lane tiny|focused|broad|critical] [--reason text]');
       return 1;
     }
     try {
@@ -298,7 +298,7 @@ export async function runCli(argv: string[]): Promise<number> {
     const pos = collectPositionalArgs(rest, VALUE_FLAGS);
     const request = pos.join(' ');
     if (!request) {
-      console.error('Usage: apex spec "<request>" [--change <id>] [--lane Tn]');
+      console.error('Usage: apex spec "<request>" [--change <id>] [--lane tiny|focused|broad|critical]');
       return 1;
     }
     const out = createSpec(repoRoot, request, {
@@ -313,7 +313,7 @@ export async function runCli(argv: string[]): Promise<number> {
     const pos = collectPositionalArgs(rest, VALUE_FLAGS);
     const target = pos[0];
     if (!target) {
-      console.error('Usage: apex lock <spec-path-or-change-dir> [--change <id>] [--lane Tn]');
+      console.error('Usage: apex lock <spec-path-or-change-dir> [--change <id>] [--lane tiny|focused|broad|critical]');
       return 1;
     }
     try {
@@ -454,7 +454,7 @@ export async function runCli(argv: string[]): Promise<number> {
     const request = pos.join(' ');
     const resumeId = parseFlagValue(rest, '--resume');
     if (!request && !resumeId) {
-      console.error('Usage: apex run "<request>" [--lane Tn] [--reason text] [--until phase] [--resume id] [--dry-run]');
+      console.error('Usage: apex run "<request>" [--lane tiny|focused|broad|critical] [--reason text] [--until phase] [--resume id] [--dry-run]');
       return 1;
     }
     try {

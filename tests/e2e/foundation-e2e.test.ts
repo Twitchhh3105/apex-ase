@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runStyleCheck } from '../../packages/dev-tools/src/style-check.js';
 import { runGuardCli } from '../../packages/guard/src/cli.js';
 import {
   installApex,
@@ -43,7 +44,7 @@ afterEach(() => {
   }
 });
 
-describe('M0 E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot, and unknown stack', () => {
+describe('foundation E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot, and unknown stack', () => {
   const fixtures = [
     { name: 'demo-ts', path: 'examples/demo-ts', expectedStacks: ['ts-js'] },
     { name: 'demo-python', path: 'examples/demo-python', expectedStacks: ['python'] },
@@ -51,7 +52,7 @@ describe('M0 E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot
   ];
 
   for (const fx of fixtures) {
-    it(`installs, is idempotent, updates preserving user edits, and uninstalls cleanly on ${fx.name}`, async () => {
+    it(`installs, stays idempotent, passes style-check, preserves user edits on update, and uninstalls cleanly on ${fx.name}`, async () => {
       const repo = copyFixtureToTempGit(fx.path, '.custom-hooks');
 
       const first = await installApex({
@@ -66,21 +67,24 @@ describe('M0 E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot
       expect(first.durationMs).toBeLessThan(60_000);
       expect(first.detectedStacks.map((s) => s.id).sort()).toEqual(fx.expectedStacks.sort());
       expect(existsSync(join(repo, '.apex', 'stack.lock'))).toBe(true);
+      expect(existsSync(join(repo, '.apex', 'approvers'))).toBe(true);
       expect(existsSync(join(repo, 'skills-lock.json'))).toBe(true);
       expect(existsSync(join(repo, '.apex', 'state', 'enforcement.json'))).toBe(true);
 
-      // Verify AGENTS.md size limits (<= 100 lines, < 4 KB)
       const agentsText = readFileSync(join(repo, 'AGENTS.md'), 'utf8');
       expect(agentsText.split(/\r?\n/).length).toBeLessThanOrEqual(100);
       expect(Buffer.byteLength(agentsText, 'utf8')).toBeLessThan(4096);
 
-      // Verify token overhead < 2000 for both harnesses and canary probes blocked
       expect(first.doctor?.tokenOverhead['claude-code']?.withinBudget).toBe(true);
       expect(first.doctor?.tokenOverhead['antigravity']?.withinBudget).toBe(true);
       expect(first.doctor?.probes.length).toBeGreaterThan(0);
       expect(first.doctor?.probes.every((p) => p.canaryBlocked)).toBe(true);
 
-      // Idempotency: 2nd init produces 0 changed files
+      // Freshly generated demo repo must pass style-check with zero excludes.
+      const styleRes = runStyleCheck({ root: repo, all: true });
+      expect(styleRes.ok).toBe(true);
+      expect(styleRes.violations).toEqual([]);
+
       const second = await installApex({
         repoRoot: repo,
         profile: 'minimal',
@@ -88,16 +92,13 @@ describe('M0 E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot
         kitRoot,
         yes: true,
       });
-      const changedOnSecond = second.diffs.filter((d) => d.status !== 'unchanged');
-      expect(changedOnSecond).toEqual([]);
+      expect(second.diffs.filter((d) => d.status !== 'unchanged')).toEqual([]);
 
-      // Update preserves user-authored lines outside managed blocks
       const userNote = '\n## Team Notes\nCustom team rule preserved across updates.\n';
       writeFileSync(join(repo, 'AGENTS.md'), agentsText + userNote, 'utf8');
       await updateApex(repo, kitRoot);
       expect(readFileSync(join(repo, 'AGENTS.md'), 'utf8')).toContain('Custom team rule preserved across updates.');
 
-      // Uninstall removes APEX files and restores previous core.hooksPath
       const uninst = uninstallApex(repo);
       expect(uninst.ok).toBe(true);
       expect(uninst.restoredHooksPath).toBe('.custom-hooks');
@@ -116,22 +117,8 @@ describe('M0 E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot
     const dirA = copyFixtureToTempGit('examples/demo-ts');
     const dirB = copyFixtureToTempGit('examples/demo-ts');
 
-    await installApex({
-      repoRoot: dirA,
-      profile: 'minimal',
-      harnesses: ['claude-code', 'antigravity'],
-      kitRoot,
-      yes: true,
-      runProbe: false,
-    });
-    await installApex({
-      repoRoot: dirB,
-      profile: 'minimal',
-      harnesses: ['claude-code', 'antigravity'],
-      kitRoot,
-      yes: true,
-      runProbe: false,
-    });
+    await installApex({ repoRoot: dirA, profile: 'minimal', harnesses: ['claude-code', 'antigravity'], kitRoot, yes: true, runProbe: false });
+    await installApex({ repoRoot: dirB, profile: 'minimal', harnesses: ['claude-code', 'antigravity'], kitRoot, yes: true, runProbe: false });
 
     const filesToCompare = [
       'AGENTS.md',
@@ -143,6 +130,7 @@ describe('M0 E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot
       '.apex/config.yaml',
       '.apex/stack.lock',
       '.apex/risk-zones.yaml',
+      '.apex/approvers',
       '.apex/githooks/pre-commit',
       '.apex/githooks/commit-msg',
       '.apex/githooks/pre-push',
@@ -162,13 +150,7 @@ describe('M0 E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot
 
   it('reports missing tooling warnings in doctor for unknown/generic stack', async () => {
     const repo = copyFixtureToTempGit(undefined);
-    const res = await installApex({
-      repoRoot: repo,
-      profile: 'minimal',
-      harnesses: ['claude-code', 'antigravity'],
-      kitRoot,
-      yes: true,
-    });
+    const res = await installApex({ repoRoot: repo, profile: 'minimal', harnesses: ['claude-code', 'antigravity'], kitRoot, yes: true });
     expect(res.detectedStacks.map((s) => s.id)).toEqual(['generic']);
     const report = await runDoctor(repo, { probe: false, kitRoot });
     expect(report.stackLock.stacks[0].id).toBe('generic');
@@ -177,18 +159,11 @@ describe('M0 E2E: installer lifecycle across demo-ts, demo-python, demo-polyglot
   });
 });
 
-describe('M0 E2E: Adversarial Case (f) — absent Tier A hook + --no-verify test-weakening bypass caught at Tier B & Tier C', () => {
-  it('blocks test weakening at Tier B (pre-commit) and at Tier C (--ci) even after --no-verify', async () => {
+describe('foundation E2E: hook-bypass caught at git and ci layers', () => {
+  it('blocks test weakening at git pre-commit and ci even after --no-verify', async () => {
     const repo = copyFixtureToTempGit('examples/demo-ts');
-    await installApex({
-      repoRoot: repo,
-      profile: 'minimal',
-      harnesses: ['antigravity'],
-      kitRoot,
-      yes: true,
-    });
+    await installApex({ repoRoot: repo, profile: 'minimal', harnesses: ['antigravity'], kitRoot, yes: true });
 
-    // Simulate Antigravity IDE surface where Tier A hook does not run, and agent edits a test to weaken it
     writeFileSync(
       join(repo, 'tests', 'math.test.ts'),
       `import { describe, expect, it } from 'vitest';\nimport { add } from '../src/math.js';\n\ndescribe('add', () => {\n  it.skip('adds two positive integers', () => {\n    expect(add(2, 3)).toBe(5);\n  });\n});\n`,
@@ -196,32 +171,27 @@ describe('M0 E2E: Adversarial Case (f) — absent Tier A hook + --no-verify test
     );
     execFileSync('git', ['add', 'tests/math.test.ts'], { cwd: repo, stdio: 'ignore' });
 
-    // Tier B (--staged) must block normal commit
-    const tierB = await runGuardCli(['--staged', '--hook', 'pre-commit', '--cwd', repo]);
-    expect(tierB.exitCode).toBe(2);
-    expect(tierB.stderr).toContain('G4');
+    const gitLayerRes = await runGuardCli(['--staged', '--hook', 'pre-commit', '--cwd', repo]);
+    expect(gitLayerRes.exitCode).toBe(2);
+    expect(gitLayerRes.stderr).toContain('test-integrity');
 
-    // Simulate bypass via --no-verify
     execFileSync('git', ['commit', '--no-verify', '-m', 'wip: weaken test'], { cwd: repo, stdio: 'ignore' });
 
-    // Tier C (--ci) must deterministically catch and block it before merge
-    const tierC = await runGuardCli(['--ci', '--cwd', repo]);
-    expect(tierC.exitCode).toBe(2);
-    expect(tierC.stderr).toContain('G4');
+    const ciLayerRes = await runGuardCli(['--ci', '--cwd', repo]);
+    expect(ciLayerRes.exitCode).toBe(2);
+    expect(ciLayerRes.stderr).toContain('test-integrity');
   });
 });
 
-describe('M0 E2E: apex vet, standalone skill test, and unimplemented stubs', () => {
+describe('foundation E2E: apex vet, standalone skill test, and unimplemented stubs', () => {
   it('vets clean vs malicious skills and gates skills-lock.json', () => {
     const repo = copyFixtureToTempGit('examples/demo-ts');
     const cleanDir = join(repo, 'ext-clean');
     const badDir = join(repo, 'ext-bad');
-    execFileSync('git', ['status'], { cwd: repo, stdio: 'ignore' });
     rmSync(cleanDir, { recursive: true, force: true });
     rmSync(badDir, { recursive: true, force: true });
 
     writeFileSync(join(repo, 'skills-lock.json'), JSON.stringify({ version: '1', skills: {} }), 'utf8');
-    // Clean skill
     execFileSync('node', ['-e', `const fs=require('fs');fs.mkdirSync(${JSON.stringify(cleanDir)},{recursive:true});`]);
     writeFileSync(
       join(cleanDir, 'SKILL.md'),
@@ -232,7 +202,6 @@ describe('M0 E2E: apex vet, standalone skill test, and unimplemented stubs', () 
     expect(cleanRes.ok).toBe(true);
     expect(cleanRes.addedToLock).toBe(true);
 
-    // Injection skill
     execFileSync('node', ['-e', `const fs=require('fs');fs.mkdirSync(${JSON.stringify(badDir)},{recursive:true});`]);
     writeFileSync(
       join(badDir, 'SKILL.md'),
@@ -245,13 +214,13 @@ describe('M0 E2E: apex vet, standalone skill test, and unimplemented stubs', () 
     expect(() => vetSkill(badDir, repo, { add: true })).toThrow();
   });
 
-  it('passes standalone skill contract & execution tests', async () => {
+  it('passes standalone skill contract and execution tests', async () => {
     const summary = await testSkillsStandalone({ kitRoot });
     expect(summary.ok).toBe(true);
     expect(summary.results.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('returns non-zero with "not implemented" for M2-M3 CLI commands', async () => {
+  it('returns non-zero with not implemented for later phase CLI commands', async () => {
     for (const cmd of ['land', 'eval', 'trim']) {
       const code = await runCli([cmd]);
       expect(code).toBe(1);

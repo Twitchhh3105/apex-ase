@@ -3,31 +3,31 @@ name: "apex-ase"
 description: "Adaptive, Proof-Anchored, Evolvable Agentic Software Engineering"
 skills:
   - name: "apex"
-    layer: "L0"
+    group: "routing"
     standalone: false
   - name: "apex-route"
-    layer: "L0"
+    group: "routing"
     standalone: true
   - name: "apex-spec"
-    layer: "L3"
+    group: "spec-and-ledger"
     standalone: true
   - name: "apex-lock"
-    layer: "L4"
+    group: "verification"
     standalone: true
   - name: "apex-slice"
-    layer: "L3-L5"
+    group: "spec-and-ledger"
     standalone: true
   - name: "apex-build"
-    layer: "L4"
+    group: "verification"
     standalone: true
   - name: "apex-audit"
-    layer: "L4"
+    group: "verification"
     standalone: true
   - name: "apex-doctor"
-    layer: "all"
+    group: "all"
     standalone: true
   - name: "apex-vet"
-    layer: "L1"
+    group: "safety"
     standalone: true
 rules:
   - id: "apex-core"
@@ -36,18 +36,26 @@ rules:
     maxBytes: 4096
 profiles:
   minimal:
-    description: "Core invariants, L0, T0/T1 baseline, local git hooks"
+    description: "Core invariants, routing, tiny and focused lanes, local git hooks"
     modules: []
     ciGates: false
   standard:
-    description: "Adds T2 workflows, specs, independent audit, and CI gates"
+    description: "Adds broad lane workflows, specs, independent audit, and CI gates"
     modules: ["clarify", "pbt"]
     ciGates: true
   full:
-    description: "Adds T3 strictness, parallel claims, evolving memory, and trim"
+    description: "Adds critical lane strictness, parallel claims, evolving memory, and trim"
     modules: ["clarify", "pbt", "survey", "mutation", "parallel", "memory"]
     ciGates: true
 guard:
-  rules: ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"]
-  m0ActiveRules: ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G9"]
-  tierALatencyTargetMsP95: 150
+  rules:
+    - "block-destructive"
+    - "protect-config"
+    - "protect-secrets"
+    - "test-integrity"
+    - "finish-gate"
+    - "budget-breaker"
+    - "real-dependencies"
+    - "lane-escalation"
+    - "phase-gate"
+  toolLayerLatencyTargetMsP95: 150

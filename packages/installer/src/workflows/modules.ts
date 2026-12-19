@@ -33,21 +33,19 @@ interface EvalEvidenceShape {
   adversarialRegressions?: number;
 }
 
-const CORE_IDENTIFIERS = new Set([
-  'core',
-  'guard',
-  'githooks',
-  'ci',
-  'G1',
-  'G2',
-  'G3',
-  'G4',
-  'G5',
-  'G6',
-  'G7',
-  'G8',
-  'G9',
-]);
+const CORE_GUARD_RULES = [
+  'block-destructive',
+  'protect-config',
+  'protect-secrets',
+  'test-integrity',
+  'finish-gate',
+  'budget-breaker',
+  'real-dependencies',
+  'lane-escalation',
+  'phase-gate',
+];
+
+const CORE_IDENTIFIERS = new Set(['core', 'guard', 'githooks', 'ci', ...CORE_GUARD_RULES]);
 
 function readConfig(repoRoot: string): { path: string; data: ConfigYamlShape } {
   const cfgPath = join(repoRoot, '.apex', 'config.yaml');
@@ -61,7 +59,7 @@ function readConfig(repoRoot: string): { path: string; data: ConfigYamlShape } {
 export function listModules(repoRoot: string): ModulesStatus {
   const { data } = readConfig(repoRoot);
   const core = {
-    guard: Array.isArray(data.core?.guard) ? data.core!.guard! : ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9'],
+    guard: Array.isArray(data.core?.guard) ? data.core!.guard! : [...CORE_GUARD_RULES],
     githooks: String(data.core?.githooks ?? 'on'),
     ci: String(data.core?.ci ?? 'on'),
   };
@@ -106,7 +104,7 @@ function validateEvalEvidence(evidencePath: string, repoRoot: string): void {
   const advReg = Number(raw.adversarialRegressions ?? 1);
   if (!(srDelta >= 0 && (srDelta > 0 || costDelta < 0) && advReg === 0)) {
     throw new Error(
-      `Eval evidence '${evidencePath}' does not satisfy Section 5.4 promotion criteria (successRateDelta>=0, improved success or lower cost, adversarialRegressions==0).`,
+      `Eval evidence '${evidencePath}' does not satisfy module promotion criteria (successRateDelta>=0, improved success or lower cost, adversarialRegressions==0).`,
     );
   }
 }
@@ -158,7 +156,7 @@ export function disableModule(
     try {
       ledger.recordCriteriaChange({
         id: `core-disable-${name}-${Date.now()}`,
-        req_id: `CORE:${name}`,
+        criterion: `core:${name}`,
         before_hash: 'enabled',
         after_hash: 'disabled',
         reason: opts.reason ?? `Human-approved core adjustment for ${name}`,

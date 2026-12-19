@@ -1,5 +1,5 @@
 name: apex-vet
-layer: L1
+group: safety
 standalone: true
 inputs:
   - name: skillPath

@@ -1,5 +1,5 @@
 name: apex-audit
-layer: L4
+group: verification
 standalone: true
 inputs:
   - name: diff

@@ -1,5 +1,5 @@
 name: apex
-layer: L0
+group: routing
 standalone: false
 inputs:
   - name: request
@@ -7,7 +7,7 @@ inputs:
     fallback: Ask the user for a concrete task description.
   - name: lane
     required: false
-    fallback: Compute lane via router signals S1-S4; default conservatively to T1 when uncertain.
+    fallback: Compute lane via routing signals; default conservatively to focused when uncertain.
 outputs:
   - path: .apex/state/enforcement.json
     format: json
@@ -15,4 +15,4 @@ outputs:
 fallbacks:
   noLedger: Operate in standalone mode with file-based state under .apex/state/.
   noLsp: Use stack-pack symbol queries or grep-based symbol discovery.
-  noSecondHarness: Run Tier B git hooks and Tier C CI checks as mandatory gates.
+  noSecondHarness: Run git and CI enforcement layers as mandatory gates.

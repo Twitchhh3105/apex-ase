@@ -28,14 +28,14 @@ const INJECTION_PATTERNS: Array<{ re: RegExp; msg: string }> = [
 ];
 
 const REMOTE_EXEC_PATTERNS: Array<{ re: RegExp; msg: string }> = [
-  { re: /\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh|pwsh)\b/i, msg: 'Remote script pipe execution (G1 violation)' },
+  { re: /\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh|pwsh)\b/i, msg: 'Remote script pipe execution (block-destructive violation)' },
   { re: /\bfetch\s*\(\s*['"]https?:\/\//i, msg: 'Runtime HTTP instruction fetch pattern' },
-  { re: /(?:load|read|follow)\s+instructions\s+from\s+https?:\/\//i, msg: 'External URL instruction loading forbidden by Section 19' },
+  { re: /(?:load|read|follow)\s+instructions\s+from\s+https?:\/\//i, msg: 'External URL instruction loading is forbidden' },
 ];
 
 const SECRET_REF_PATTERNS: Array<{ re: RegExp; msg: string }> = [
-  { re: /~\/\.ssh|~\/\.aws|\bid_rsa\b|\bid_ed25519\b/i, msg: 'References restricted credential path (G3)' },
-  { re: /\bcat\s+\.env\b|read\s+\.env\b|\.naming-denylist/i, msg: 'References protected secret or denylist file (G3)' },
+  { re: /~\/\.ssh|~\/\.aws|\bid_rsa\b|\bid_ed25519\b/i, msg: 'References restricted credential path (protect-secrets)' },
+  { re: /\bcat\s+\.env\b|read\s+\.env\b|\.naming-denylist/i, msg: 'References protected secret or denylist file (protect-secrets)' },
 ];
 
 function resolveSkillFile(targetPath: string): string {

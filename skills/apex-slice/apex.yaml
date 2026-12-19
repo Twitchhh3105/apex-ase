@@ -1,5 +1,5 @@
 name: apex-slice
-layer: L3-L5
+group: spec-and-ledger
 standalone: true
 inputs:
   - name: specPath

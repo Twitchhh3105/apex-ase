@@ -23,7 +23,7 @@ export interface StandaloneTestSummary {
 
 interface ApexYamlContract {
   name?: string;
-  layer?: string;
+  group?: string;
   standalone?: boolean;
   inputs?: Array<{ name: string; required?: boolean; fallback?: string }>;
   outputs?: Array<{ path: string; format?: string; description?: string }>;
@@ -33,6 +33,7 @@ interface ApexYamlContract {
 const ALLOWED_UPPERCASE_TOKENS = new Set([
   'APEX',
   'ASE',
+  'API',
   'CLI',
   'IDE',
   'PR',
@@ -56,31 +57,8 @@ const ALLOWED_UPPERCASE_TOKENS = new Set([
   'SKILL',
   'AGENTS',
   'CLAUDE',
-  'G1',
-  'G2',
-  'G3',
-  'G4',
-  'G5',
-  'G6',
-  'G7',
-  'G8',
-  'G9',
-  'T0',
-  'T1',
-  'T2',
-  'T3',
-  'M0',
-  'M1',
-  'M2',
-  'M3',
-  'M4',
-  'L0',
-  'L1',
-  'L2',
-  'L3',
-  'L4',
-  'L5',
-  'L6',
+  'SSH',
+  'GPG',
 ]);
 
 function checkNoAllCapsEmphasis(body: string): string[] {
@@ -107,20 +85,8 @@ export async function testSkillsStandalone(options: {
     return { ok: false, results: [{ name: 'skills', ok: false, errors: ['skills/ directory missing'], standaloneVerified: false }] };
   }
 
-  // Create isolated fresh guard-only demo repo (no ledger)
   const tempRepo = mkdtempSync(join(tmpdir(), 'apex-skill-standalone-'));
   try {
-    execFileSync('git', ['init', '-b', 'main'], { cwd: tempRepo, stdio: 'ignore' });
-    writeFileSync(join(tempRepo, 'package.json'), JSON.stringify({ name: 'standalone-demo', version: '1.0.0' }), 'utf8');
-    await installApex({
-      repoRoot: tempRepo,
-      profile: 'minimal',
-      harnesses: options.harness && options.harness !== 'mock' ? [options.harness] : ['claude-code', 'antigravity'],
-      kitRoot,
-      yes: true,
-      runProbe: false,
-    });
-
     const sampleThirdPartySkill = join(tempRepo, 'tmp-external-skill');
     mkdirSync(sampleThirdPartySkill, { recursive: true });
     writeFileSync(
@@ -157,6 +123,7 @@ export async function testSkillsStandalone(options: {
       if (existsSync(apexYamlPath)) {
         contract = parseYaml(readFileSync(apexYamlPath, 'utf8')) as ApexYamlContract;
         if (!contract.name || contract.name !== entry.name) errors.push('apex.yaml name mismatch');
+        if (!contract.group) errors.push('apex.yaml must declare group');
         if (!Array.isArray(contract.inputs) || contract.inputs.length === 0) errors.push('apex.yaml must declare inputs');
         if (!Array.isArray(contract.outputs) || contract.outputs.length === 0) errors.push('apex.yaml must declare outputs');
         if (!contract.fallbacks?.noLedger || !contract.fallbacks?.noLsp || !contract.fallbacks?.noSecondHarness) {
@@ -164,7 +131,6 @@ export async function testSkillsStandalone(options: {
         }
       }
 
-      // Standalone execution verification in fresh guard-only repo (no ledger)
       let standaloneVerified = !contract.standalone;
       if (contract.standalone && errors.length === 0) {
         const skillRepo = mkdtempSync(join(tmpdir(), `apex-sa-${entry.name}-`));
@@ -183,7 +149,7 @@ export async function testSkillsStandalone(options: {
           if (entry.name === 'apex-doctor') {
             const report = await runDoctor(skillRepo, { probe: true, kitRoot });
             const expectedOut = join(skillRepo, contract.outputs?.[0]?.path ?? '.apex/state/enforcement.json');
-            if (!existsSync(expectedOut) || !report.tierB.active) {
+            if (!existsSync(expectedOut) || !report.gitLayer.active) {
               errors.push(`Standalone execution failed to produce valid ${contract.outputs?.[0]?.path}`);
             } else {
               standaloneVerified = true;
@@ -214,17 +180,17 @@ export async function testSkillsStandalone(options: {
             }
           } else if (entry.name === 'apex-lock') {
             mkdirSync(join(skillRepo, 'specs'), { recursive: true });
-            writeFileSync(join(skillRepo, 'specs', 'delta.md'), '- **@REQ-001**: Validate token\n', 'utf8');
-            const res = lockCriteria(skillRepo, 'specs/delta.md', { lane: 'T1' });
+            writeFileSync(join(skillRepo, 'specs', 'delta.md'), '- **@req:validate-token**: Validate token\n', 'utf8');
+            const res = lockCriteria(skillRepo, 'specs/delta.md', { lane: 'focused' });
             const lockData = JSON.parse(readFileSync(join(skillRepo, '.apex', 'criteria.lock'), 'utf8')) as { criteria?: unknown[] };
             if (res.lockedCount < 1 || !Array.isArray(lockData.criteria) || lockData.criteria.length < 1) {
-              errors.push('Standalone apex-lock failed to lock @REQ-001 into .apex/criteria.lock');
+              errors.push('Standalone apex-lock failed to lock requirement into .apex/criteria.lock');
             } else {
               standaloneVerified = true;
             }
           } else if (entry.name === 'apex-slice') {
             mkdirSync(join(skillRepo, 'specs'), { recursive: true });
-            writeFileSync(join(skillRepo, 'specs', 'tasks.md'), '- [ ] **T-1**: Add unit test\n- [ ] **T-2**: Implement\n', 'utf8');
+            writeFileSync(join(skillRepo, 'specs', 'tasks.md'), '- [ ] **add-unit-test**: Add unit test\n- [ ] **implement-core**: Implement\n', 'utf8');
             const res = sliceSpec(skillRepo, 'specs/tasks.md', { files: ['src/a.ts'] });
             if (!existsSync(join(skillRepo, res.outFile)) || res.tasks.length < 2) {
               errors.push('Standalone apex-slice failed to emit slices.json');

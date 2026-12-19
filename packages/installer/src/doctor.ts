@@ -8,21 +8,21 @@ import { sha256Hex } from './vet.js';
 export interface DoctorReport {
   ok: boolean;
   repoRoot: string;
-  tierB: {
+  gitLayer: {
     active: boolean;
     hooksPath: string | null;
     hookFilesPresent: boolean;
   };
-  tierC: {
+  ciLayer: {
     active: boolean;
     workflows: string[];
   };
   probes: ProbeResult[];
   coverageMatrix: Array<{
-    invariant: string;
-    tierA: string;
-    tierB: string;
-    tierC: string;
+    rule: string;
+    tool: string;
+    git: string;
+    ci: string;
   }>;
   tokenOverhead: Record<string, { tokens: number; withinBudget: boolean; limit: number }>;
   stackLock: {
@@ -35,6 +35,37 @@ export interface DoctorReport {
   };
   warnings: string[];
 }
+
+const ALL_GUARD_RULES = [
+  'block-destructive',
+  'protect-config',
+  'protect-secrets',
+  'test-integrity',
+  'finish-gate',
+  'budget-breaker',
+  'real-dependencies',
+  'lane-escalation',
+  'phase-gate',
+] as const;
+
+const TOOL_ACTIVE_RULES = new Set([
+  'block-destructive',
+  'protect-config',
+  'protect-secrets',
+  'test-integrity',
+  'finish-gate',
+  'budget-breaker',
+  'real-dependencies',
+  'phase-gate',
+]);
+
+const GIT_AND_CI_ACTIVE_RULES = new Set([
+  'block-destructive',
+  'protect-config',
+  'protect-secrets',
+  'test-integrity',
+  'real-dependencies',
+]);
 
 function estimateTokens(text: string): number {
   return Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
@@ -75,17 +106,15 @@ export async function runDoctor(
   const warnings: string[] = [];
   const { adapters, stacks } = await discoverPlugins(opts.kitRoot ?? repoRoot);
 
-  // Tier B check
   const hooksPath = getGitHooksPath(repoRoot);
   const hookFilesPresent =
     existsSync(join(repoRoot, '.apex', 'githooks', 'pre-commit')) &&
     existsSync(join(repoRoot, '.apex', 'githooks', 'pre-push'));
-  const tierBActive = hooksPath === '.apex/githooks' && hookFilesPresent;
-  if (!tierBActive) {
-    warnings.push('Tier B git hooks are not active (core.hooksPath != .apex/githooks or hook scripts missing).');
+  const gitLayerActive = hooksPath === '.apex/githooks' && hookFilesPresent;
+  if (!gitLayerActive) {
+    warnings.push('Git enforcement layer is not active (core.hooksPath != .apex/githooks or hook scripts missing).');
   }
 
-  // Tier C check
   const workflows: string[] = [];
   const ghWorkflowDir = join(repoRoot, '.github', 'workflows');
   if (existsSync(ghWorkflowDir)) {
@@ -98,12 +127,11 @@ export async function runDoctor(
   if (existsSync(join(repoRoot, '.gitlab-ci.yml'))) {
     workflows.push('.gitlab-ci.yml');
   }
-  const tierCActive = workflows.length > 0;
-  if (!tierCActive) {
-    warnings.push('Tier C CI workflow not found (.github/workflows/apex-*.yml).');
+  const ciLayerActive = workflows.length > 0;
+  if (!ciLayerActive) {
+    warnings.push('CI enforcement layer workflow not found (.github/workflows/apex-*.yml).');
   }
 
-  // Tier A probes
   const probes: ProbeResult[] = [];
   const installedHarnesses: string[] = [];
   if (existsSync(join(repoRoot, '.claude', 'settings.json'))) installedHarnesses.push('claude-code');
@@ -122,7 +150,7 @@ export async function runDoctor(
       mkdirSync(stateDir, { recursive: true });
       writeFileSync(
         join(stateDir, 'enforcement.json'),
-        JSON.stringify({ probedAt: new Date().toISOString(), tierBActive, tierCActive, probes }, null, 2) + '\n',
+        JSON.stringify({ probedAt: new Date().toISOString(), gitLayerActive, ciLayerActive, probes }, null, 2) + '\n',
         'utf8',
       );
     }
@@ -138,31 +166,29 @@ export async function runDoctor(
     }
   }
 
-  const verifiedTierASurfaces = probes.filter((p) => p.liveEnforcement === 'verified');
-  const tierALabel =
+  const verifiedToolSurfaces = probes.filter((p) => p.liveEnforcement === 'verified');
+  const toolLabel =
     probes.length === 0
       ? 'not probed'
-      : verifiedTierASurfaces.length === probes.length
+      : verifiedToolSurfaces.length === probes.length
         ? 'verified'
-        : verifiedTierASurfaces.length > 0
-          ? `partial (${verifiedTierASurfaces.map((p) => `${p.harness}:${p.surface}`).join(', ')})`
+        : verifiedToolSurfaces.length > 0
+          ? `partial (${verifiedToolSurfaces.map((p) => `${p.harness}:${p.surface}`).join(', ')})`
           : 'unverified (handler canary only)';
 
   for (const p of probes) {
     if (p.liveEnforcement !== 'verified') {
-      warnings.push(`Surface ${p.harness}:${p.surface} Tier A status is '${p.liveEnforcement}': ${p.notes}`);
+      warnings.push(`Surface ${p.harness}:${p.surface} tool layer status is '${p.liveEnforcement}': ${p.notes}`);
     }
   }
 
-  const invariants = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9'];
-  const coverageMatrix = invariants.map((inv) => ({
-    invariant: inv,
-    tierA: ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G9'].includes(inv) ? tierALabel : 'M2+ (planned)',
-    tierB: ['G1', 'G2', 'G3', 'G4', 'G7'].includes(inv) ? (tierBActive ? 'active' : 'missing') : 'n/a',
-    tierC: ['G1', 'G2', 'G3', 'G4', 'G7'].includes(inv) ? (tierCActive ? 'configured' : 'missing') : 'M2+ (planned)',
+  const coverageMatrix = ALL_GUARD_RULES.map((rule) => ({
+    rule,
+    tool: TOOL_ACTIVE_RULES.has(rule) ? toolLabel : 'planned',
+    git: GIT_AND_CI_ACTIVE_RULES.has(rule) ? (gitLayerActive ? 'active' : 'missing') : 'n/a',
+    ci: GIT_AND_CI_ACTIVE_RULES.has(rule) ? (ciLayerActive ? 'configured' : 'missing') : 'planned',
   }));
 
-  // Baseline token overhead (< 2000)
   const tokenOverhead: DoctorReport['tokenOverhead'] = {};
   const agentsMd = existsSync(join(repoRoot, 'AGENTS.md')) ? readFileSync(join(repoRoot, 'AGENTS.md'), 'utf8') : '';
   if (installedHarnesses.includes('claude-code') || existsSync(join(repoRoot, 'CLAUDE.md'))) {
@@ -185,7 +211,6 @@ export async function runDoctor(
     if (tokens >= 2000) warnings.push(`Antigravity baseline token overhead (${tokens}) exceeds 2000.`);
   }
 
-  // Stack lock + drift check
   const lockedStacks: Array<{ id: string; toolsMissing: string[] }> = [];
   const lockIds = new Set<string>();
   const stackLockPath = join(repoRoot, '.apex', 'stack.lock');
@@ -225,7 +250,6 @@ export async function runDoctor(
     }
   }
 
-  // Skills lock verification
   const skillIssues: string[] = [];
   const skillsLockPath = join(repoRoot, 'skills-lock.json');
   if (existsSync(skillsLockPath)) {
@@ -248,12 +272,12 @@ export async function runDoctor(
     }
   }
 
-  const ok = tierBActive && tierCActive && skillIssues.length === 0;
+  const ok = gitLayerActive && ciLayerActive && skillIssues.length === 0;
   return {
     ok,
     repoRoot,
-    tierB: { active: tierBActive, hooksPath, hookFilesPresent },
-    tierC: { active: tierCActive, workflows },
+    gitLayer: { active: gitLayerActive, hooksPath, hookFilesPresent },
+    ciLayer: { active: ciLayerActive, workflows },
     probes,
     coverageMatrix,
     tokenOverhead,

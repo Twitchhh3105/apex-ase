@@ -1,5 +1,5 @@
 name: apex-spec
-layer: L3
+group: spec-and-ledger
 standalone: true
 inputs:
   - name: request

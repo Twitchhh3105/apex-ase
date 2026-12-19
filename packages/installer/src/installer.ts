@@ -352,7 +352,7 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
     executable: true,
   });
 
-  // Tier B git hooks
+  // Git layer hooks
   for (const hookName of ['pre-commit', 'commit-msg', 'pre-push']) {
     const rawHook = readTemplate(kitRoot, `githooks/${hookName}`).replace(/__APEX_GUARD_CMD__/g, guardBinCommand);
     plannedChanges.push({
@@ -363,7 +363,7 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
     });
   }
 
-  // Tier C CI workflow (required invariant floor across all profiles)
+  // CI enforcement workflow (required invariant floor across all profiles)
   plannedChanges.push({
     path: '.github/workflows/apex-guard.yml',
     action: 'upsert',
@@ -539,7 +539,7 @@ export async function addTarget(
     return { ok: true, message: `Added stack '${name}' to .apex/stack.lock.` };
   }
 
-  return { ok: false, message: `Module lifecycle management is not implemented in M0.` };
+  return { ok: false, message: `Module lifecycle management is not implemented in this phase.` };
 }
 
 export async function removeTarget(
@@ -598,7 +598,7 @@ export async function removeTarget(
     return { ok: true, message: `Removed stack '${name}'.` };
   }
 
-  return { ok: false, message: 'Module removal is not implemented in M0.' };
+  return { ok: false, message: 'Module removal is not implemented in this phase.' };
 }
 
 export function uninstallApex(repoRoot: string): { ok: boolean; restoredHooksPath: string | null } {

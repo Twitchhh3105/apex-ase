@@ -99,7 +99,7 @@ describe('HarnessAdapter contract test suite', () => {
         const blockResp = entry.adapter.fromDecision(blockDecision, 'pre_tool');
         if (entry.name === 'claude-code') {
           expect(blockResp.exitCode).toBe(2);
-          expect(blockResp.stderr).toContain('G2');
+          expect(blockResp.stderr).toContain('protect-config');
         } else {
           expect(blockResp.exitCode).toBe(0);
           expect(JSON.parse(blockResp.stdout ?? '{}').decision).toBe('deny');

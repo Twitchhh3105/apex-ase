@@ -1,5 +1,5 @@
-# Paths matching any glob below require lane T3 escalation and human approval.
-t3_paths:
+# Paths matching any glob below require critical lane escalation and human approval.
+critical_paths:
   - "**/auth/**"
   - "**/security/**"
   - "**/crypto/**"

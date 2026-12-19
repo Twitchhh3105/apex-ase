@@ -1,4 +1,4 @@
-name: APEX Guard (Tier C)
+name: APEX Guard (CI Layer)
 
 on:
   pull_request:
