@@ -1,0 +1,77 @@
+{
+  "version": "1",
+  "skills": {
+    "apex": {
+      "sha256": "3e5df8a1b9e1602069ccb12078a13df6c46624ccebe13a164bdbc80c9a6ed19a",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex/SKILL.md",
+        ".agents/skills/apex/SKILL.md"
+      ]
+    },
+    "apex-audit": {
+      "sha256": "a1ac547d23f46b0cac5bdee82ed4b939ac3335f6fc7e789175032065d86e884f",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-audit/SKILL.md",
+        ".agents/skills/apex-audit/SKILL.md"
+      ]
+    },
+    "apex-build": {
+      "sha256": "d0d1046cbc5dbb46025c021844c1d35c28afef3a443863e22f1fe627b539e54f",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-build/SKILL.md",
+        ".agents/skills/apex-build/SKILL.md"
+      ]
+    },
+    "apex-doctor": {
+      "sha256": "a7683a2c220aa2340306f9296f7a4f971ec2cc25e1dff979e6cb0877511d225c",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-doctor/SKILL.md",
+        ".agents/skills/apex-doctor/SKILL.md"
+      ]
+    },
+    "apex-lock": {
+      "sha256": "11aff9c41311457ede026c7924ded42607f7833c342a8f42f261e495eb5b2128",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-lock/SKILL.md",
+        ".agents/skills/apex-lock/SKILL.md"
+      ]
+    },
+    "apex-route": {
+      "sha256": "e5aa85443263dda083da0b083cb9b26de7a751aca040a360f8f2f045cadaf912",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-route/SKILL.md",
+        ".agents/skills/apex-route/SKILL.md"
+      ]
+    },
+    "apex-slice": {
+      "sha256": "227ce73e23b28b86840fd114b3e73f292258ef0afd9374cf652bd2b65e4fd0d3",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-slice/SKILL.md",
+        ".agents/skills/apex-slice/SKILL.md"
+      ]
+    },
+    "apex-spec": {
+      "sha256": "5f2fd5cc2b78956ad11c8f1fdb49746b45ea44cdeaab19c4186a77a849caa57d",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-spec/SKILL.md",
+        ".agents/skills/apex-spec/SKILL.md"
+      ]
+    },
+    "apex-vet": {
+      "sha256": "35f02388a3712607ccb505633eb9bf48f9162d2fe8e718e8184ea5ff2e621297",
+      "source": "apex-ase-builtin",
+      "paths": [
+        ".claude/skills/apex-vet/SKILL.md",
+        ".agents/skills/apex-vet/SKILL.md"
+      ]
+    }
+  }
+}

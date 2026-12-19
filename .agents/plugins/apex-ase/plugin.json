@@ -1,0 +1,11 @@
+{
+  "name": "apex-ase",
+  "displayName": "APEX-ASE",
+  "version": "1",
+  "description": "Adaptive, Proof-Anchored, Evolvable Agentic Software Engineering",
+  "suggestedPrompts": [
+    "Run /apex-doctor to verify enforcement coverage and stack configuration",
+    "Vet a third-party skill with /apex-vet before adding it to skills-lock.json",
+    "Start a routed change using /apex with deterministic guardrails"
+  ]
+}

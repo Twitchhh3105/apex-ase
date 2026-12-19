@@ -1,0 +1,10 @@
+# Paths matching any glob below require lane T3 escalation and human approval.
+t3_paths:
+  - "**/auth/**"
+  - "**/security/**"
+  - "**/crypto/**"
+  - "**/migrations/**"
+  - "**/schema/**"
+  - "**/billing/**"
+  - "**/*secret*"
+  - ".github/workflows/**"

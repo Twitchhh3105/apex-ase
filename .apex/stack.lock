@@ -1,0 +1,16 @@
+version: "1"
+profile: minimal
+stacks:
+  - id: ts-js
+    globs:
+      - "**/*.{ts,tsx,js,jsx,mjs,cjs}"
+    tools:
+      runner: pnpm
+      testRunner: vitest
+      typechecker: tsc
+    commands:
+      format: null
+      typecheck: pnpm run typecheck
+      lint: null
+      testAll: pnpm test
+      build: pnpm run build

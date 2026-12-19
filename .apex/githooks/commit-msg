@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+set -eu
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+MSG_FILE="${1:-}"
+
+if [ -n "$MSG_FILE" ] && [ -f "$REPO_ROOT/packages/dev-tools/dist/bin.js" ]; then
+  node "$REPO_ROOT/packages/dev-tools/dist/bin.js" naming-check --staged --commit-msg "$MSG_FILE" --root "$REPO_ROOT"
+fi
