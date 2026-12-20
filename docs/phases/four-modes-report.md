@@ -1,16 +1,16 @@
 # Báo cáo giai đoạn Bốn cách dùng — APEX-ASE
 
 - **Ngày hoàn thành:** 2026-12-18
-- **Kết quả kiểm toán độc lập (ngữ cảnh sạch, chỉ đọc):** **ĐẠT (5/5 nhóm tiêu chí, chi tiết tại [four-modes-audit.md](file:///c:/Users/Educa/Desktop/project/apex-ase/docs/audits/four-modes-audit.md))**
+- **Kết quả kiểm toán độc lập (ngữ cảnh sạch, chỉ đọc):** **ĐẠT (5/5 nhóm tiêu chí, chi tiết tại [four-modes-audit.md](../audits/four-modes-audit.md))**
 
 ## 1. Đã hoàn thành
 
 ### Xử lý tính khả chuyển và đối chiếu hợp đồng hook (commit `fix(installer): generate portable repo-relative hook configs without machine paths`)
 - **Loại bỏ đường dẫn tuyệt đối theo máy:** `installer.ts` chuyển sang shim tương đối `.apex/bin/apex-guard.mjs` (được `protect-config` bảo vệ), giải quyết `@apex-ase/guard` theo repo cục bộ / `node_modules` / `PATH` / `npx --no-install apex-guard`; bổ sung test trên 2 thư mục khác nhau chứng minh 14 file cấu hình và hook sinh ra giống hệt nhau từng byte và không chứa đường dẫn máy.
-- **Xác minh lại hợp đồng hook Antigravity:** Cập nhật [harness-matrix.md](file:///c:/Users/Educa/Desktop/project/apex-ase/docs/harness-matrix.md) về yêu cầu exit code `0` kèm double-quoted camelCase `protojson` và hành vi fail-open khi thoát khác `0` hoặc JSON lỗi; kiểm tra lại `agy` chưa có trên `PATH`.
+- **Xác minh lại hợp đồng hook Antigravity:** Cập nhật [harness-matrix.md](../harness-matrix.md) về yêu cầu exit code `0` kèm double-quoted camelCase `protojson` và hành vi fail-open khi thoát khác `0` hoặc JSON lỗi; kiểm tra lại `agy` chưa có trên `PATH`.
 
 ### Phạm vi giai đoạn Bốn cách dùng (làn Nhỏ và Gọn)
-- **Sổ cái giao dịch SQLite WAL (`packages/guard/src/ledger.ts` và [2026-12-18-sqlite-ledger-backend.md](file:///c:/Users/Educa/Desktop/project/apex-ase/docs/decisions/2026-12-18-sqlite-ledger-backend.md)):**
+- **Sổ cái giao dịch SQLite WAL (`packages/guard/src/ledger.ts` và [2026-12-18-sqlite-ledger-backend.md](../decisions/2026-12-18-sqlite-ledger-backend.md)):**
   - Đầy đủ 8 bảng (`changes`, `tasks`, `deps`, `claims`, `evidence`, `criteria_changes`, `runs`, `memory`) sau interface `LedgerBackend`.
   - Bật `PRAGMA journal_mode = WAL`, transaction `BEGIN IMMEDIATE / COMMIT / ROLLBACK`, cưỡng chế phân tách vai trò ngay trong code (`builder` không thể ghi `status='pass'`, chỉ `auditor` hoặc `verify`).
   - Lệnh `apex ledger render` và `apex ledger status`.

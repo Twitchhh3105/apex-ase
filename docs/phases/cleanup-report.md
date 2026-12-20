@@ -31,7 +31,7 @@
   - Chỉ cho phép thay đổi vùng cấu hình được bảo vệ khi commit được ký SSH hoặc GPG bởi khóa nằm trong `.apex/approvers`.
   - Chặn `git config` làm suy yếu khóa ký trong luật `block-destructive`.
   - Tầng Git kiểm tra khóa ký cục bộ và `commit.gpgsign`; tầng `pre-push` và CI xác thực chữ ký mật mã dựa trên `.apex/approvers` của nhánh nền để chống tự cấp quyền.
-  - Hướng dẫn thao tác chi tiết tại [approve-config-change.md](file:///c:/Users/Educa/Desktop/project/apex-ase/docs/how-to/approve-config-change.md).
+  - Hướng dẫn thao tác chi tiết tại [approve-config-change.md](../how-to/approve-config-change.md).
 - **Chuẩn bị viết lại lịch sử commit (chưa chạy):**
   - Đã tạo `.apex-dev/local/history-rewrite.tsv` và `.apex-dev/local/rewrite-history.sh` (đều nằm trong thư mục gitignored).
   - Xác định đúng **2 commit** cũ có tiêu đề chứa mã viết tắt cần sửa; hiện repo chỉ có nhánh `main` và chưa có tag nào nên không cần đổi tên nhánh hay tag.

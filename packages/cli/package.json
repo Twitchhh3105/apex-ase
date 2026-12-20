@@ -20,5 +20,12 @@
   "devDependencies": {
     "@types/node": "^22.10.2",
     "typescript": "^5.7.2"
+  },
+  "description": "Command-line entrypoint for APEX-ASE workflows and guardrails",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Twitchhh3105/apex-ase.git",
+    "directory": "packages/cli"
   }
 }

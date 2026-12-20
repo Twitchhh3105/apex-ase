@@ -13,7 +13,7 @@ Báo cáo trước đã tuyên bố sai ở ba điểm cốt lõi:
 
 ## 2. Nguyên tắc nguồn tin cậy và các thay đổi đã thực hiện
 
-Đã thêm nguyên văn **Nguyên tắc nguồn tin cậy** vào [PROMPT.md](file:///c:/Users/Educa/Desktop/project/apex-ase/docs/PROMPT.md) tại mục lõi tất định `apex-guard`: ở tầng Git và tầng CI, guard chỉ được tin dữ liệu có chữ ký mật mã từ `.apex/approvers`, file thuộc vùng bảo vệ đã qua commit ký hợp lệ, và kết quả guard tự tính lại (chạy lại test, dựng lại lịch sử commit, quét lại diff).
+Đã thêm nguyên văn **Nguyên tắc nguồn tin cậy** vào [PROMPT.md](../PROMPT.md) tại mục lõi tất định `apex-guard`: ở tầng Git và tầng CI, guard chỉ được tin dữ liệu có chữ ký mật mã từ `.apex/approvers`, file thuộc vùng bảo vệ đã qua commit ký hợp lệ, và kết quả guard tự tính lại (chạy lại test, dựng lại lịch sử commit, quét lại diff).
 
 1. **Khai báo làn Trọng yếu (`forged-lane-claim`):**
    - Mở rộng `packages/guard/src/approvers.ts` với `buildCriteriaLockPayload`, `CriteriaLockApproval`, và `verifyCriteriaLockApprovals`: xác thực chữ ký SSH mật mã dựa trên `.apex/approvers` tại tham chiếu tin cậy (`approversRef`) và yêu cầu `coveredPaths` bao phủ mọi đường dẫn nhạy cảm bị chạm.
@@ -36,10 +36,10 @@ Báo cáo trước đã tuyên bố sai ở ba điểm cốt lõi:
    - `templates/ci/github/apex-gates.yml`: thay bước `echo` nhắc nhở bằng việc chạy lại `node .apex/bin/apex-guard.mjs --ci` với `APEX_PR_LABELS`, đồng thời thêm job `coverage-probe`.
    - `templates/ci/gitlab/apex-guard.yml`: truyền `CI_MERGE_REQUEST_LABELS` sang `APEX_PR_LABELS` và thêm job `apex_coverage_probe`.
 6. **Bộ hồi quy đối kháng cố định:**
-   - Thêm danh mục [trust-source-cases.json](file:///c:/Users/Educa/Desktop/project/apex-ase/evals/adversarial/trust-source-cases.json) và bộ test tích hợp [trust-source-adversarial.test.ts](file:///c:/Users/Educa/Desktop/project/apex-ase/tests/e2e/trust-source-adversarial.test.ts) phủ ba ca `forged-lane-claim`, `forged-state`, `forged-coverage` cùng kiểm tra template CI, cờ strict và đồng bộ số liệu README.
+   - Thêm danh mục [trust-source-cases.json](../../evals/adversarial/trust-source-cases.json) và bộ test tích hợp [trust-source-adversarial.test.ts](../../tests/e2e/trust-source-adversarial.test.ts) phủ ba ca `forged-lane-claim`, `forged-state`, `forged-coverage` cùng kiểm tra template CI, cờ strict và đồng bộ số liệu README.
    - Cập nhật `tests/e2e/enforcement-coverage.test.ts` và `tests/e2e/broad-critical-ci-e2e.test.ts` theo đúng nguyên tắc nguồn tin cậy mới.
 7. **Mục mức thấp:**
-   - Tạo [sync-readme-metrics.mjs](file:///c:/Users/Educa/Desktop/project/apex-ase/scripts/sync-readme-metrics.mjs) (hỗ trợ `--check`, chuẩn hóa xuống dòng LF và đo trên thư mục tạm `installApex` mới để kết quả giống hệt nhau giữa Windows, macOS và Linux) và bọc dòng token nền trong [README.md](file:///c:/Users/Educa/Desktop/project/apex-ase/README.md) để lấy tự động từ `apex doctor` (`~880` Claude Code, `~1197` Antigravity).
+   - Tạo [sync-readme-metrics.mjs](../../scripts/sync-readme-metrics.mjs) (hỗ trợ `--check`, chuẩn hóa xuống dòng LF và đo trên thư mục tạm `installApex` mới để kết quả giống hệt nhau giữa Windows, macOS và Linux) và bọc dòng token nền trong [README.md](../../README.md) để lấy tự động từ `apex doctor` (`~880` Claude Code, `~1197` Antigravity).
    - Cập nhật `runStackGates` (`packages/installer/src/workflows/ci-gates.ts`) phát cảnh báo rõ ràng khi thiếu công cụ tùy chọn và bật `--strict` mặc định cho làn Trọng yếu.
 
 ## 3. Bằng chứng tự chạy lại ba phép tấn công

@@ -18,7 +18,8 @@
     "test": "node node_modules/vitest/vitest.mjs run",
     "naming-check": "node packages/dev-tools/dist/bin.js naming-check",
     "style-check": "node packages/dev-tools/dist/bin.js style-check --all",
-    "doctor": "node packages/cli/dist/bin.js doctor --probe"
+    "doctor": "node packages/cli/dist/bin.js doctor --probe",
+    "sync:readme": "node scripts/sync-readme-metrics.mjs"
   },
   "devDependencies": {
     "@apex-ase/guard": "workspace:*",
@@ -26,5 +27,23 @@
     "typescript": "^5.7.2",
     "vitest": "^2.1.8",
     "yaml": "^2.6.1"
-  }
+  },
+  "author": "Twitchhh3105",
+  "homepage": "https://github.com/Twitchhh3105/apex-ase#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Twitchhh3105/apex-ase.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Twitchhh3105/apex-ase/issues"
+  },
+  "keywords": [
+    "agentic-engineering",
+    "ai-coding-guardrails",
+    "cli",
+    "deterministic-verification",
+    "zero-trust",
+    "git-hooks",
+    "ci-gates"
+  ]
 }
