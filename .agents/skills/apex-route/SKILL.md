@@ -12,7 +12,7 @@ Use this skill to evaluate risk and determine the required lane (`tiny`, `focuse
 ## Procedure
 
 1. Run `apex route "<request>" [--files <paths>] [--lane <tiny|focused|broad|critical> --reason "..."]`.
-2. Inspect the emitted `route.json` covering `scope`, `ambiguity` (0–3), `contractTouch`, and `sensitivePath` (from `.apex/risk-zones.yaml`).
+2. Inspect the emitted `route.json` covering `scope`, `ambiguity` (0-3), `contractTouch`, and `sensitivePath` (from `.apex/risk-zones.yaml`).
 3. Respect the computed floor (`max(deterministicFloor, heuristicLane)`). Raising the lane is always allowed; lowering requires `--reason` and is recorded.
 
 ## Boundaries

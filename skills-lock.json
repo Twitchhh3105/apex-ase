@@ -58,7 +58,7 @@
       ]
     },
     "apex-route": {
-      "sha256": "255002784afc2bbb55cfceb3c1c442bec7d702777a9ffa10b28ea6eb433db0e1",
+      "sha256": "071d5ed5081f79077f3a4c2e56116d3994434dd42ffa36da907bd10270ebf629",
       "source": "apex-ase-builtin",
       "paths": [
         ".claude/skills/apex-route/SKILL.md",

@@ -43,3 +43,17 @@ jobs:
       - run: node scripts/build-workspace.mjs
       - name: Verify APEX Guard CI on demo-ts (valid pass, weakened fail)
         run: node scripts/verify-demo-ci.mjs
+coverage-probe:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "24"
+    - run: corepack enable
+    - run: pnpm install --frozen-lockfile
+    - run: node scripts/build-workspace.mjs
+    - name: Run official enforcement coverage probe
+      run: node packages/cli/dist/bin.js doctor --probe

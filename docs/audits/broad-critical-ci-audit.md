@@ -1,8 +1,8 @@
-# Đánh giá độc lập giai đoạn Làn Rộng, Trọng yếu và CI — APEX-ASE
+# Đánh giá độc lập giai đoạn Làn Rộng, Trọng yếu và CI — Lần ba — APEX-ASE
 
-- **Ngày đánh giá lại:** 2026-12-19
-- **Phạm vi:** giai đoạn **Làn Rộng, Trọng yếu và CI** (`broad-critical-ci`) sau đợt khắc phục bảy mục từ lần đánh giá trước.
-- **Nguyên tắc chấm:** Mặc định là **trượt**; mỗi tiêu chí chỉ được chấm **đạt** khi có bằng chứng từ lệnh trực tiếp chạy trong phiên này. Báo cáo trong `docs/phases/` chỉ là lời khai của builder, không phải bằng chứng.
+- **Ngày đánh giá:** 2026-12-20
+- **Phạm vi:** giai đoạn **Làn Rộng, Trọng yếu và CI** (`broad-critical-ci`) sau khi triển khai **Nguyên tắc nguồn tin cậy** và sửa lỗi chuẩn hóa xuống dòng trên CI.
+- **Nguyên tắc chấm:** Mặc định là **trượt**; mỗi tiêu chí chỉ được chấm **đạt** khi người chấm tự chạy lệnh và thấy bằng chứng. Báo cáo trong `docs/phases/` chỉ là lời khai của builder, không phải bằng chứng.
 - **Ràng buộc người chấm:** Không sửa mã nguồn, không chạm file nào ngoài `docs/audits/broad-critical-ci-audit.md`, không tạo commit.
 
 ## 1. Bảng lệnh đã tự chạy và mã thoát
@@ -11,120 +11,92 @@
 | --- | --- | --- |
 | `node scripts/build-workspace.mjs` | `0` | Biên dịch thành công cả `9/9` gói |
 | `node scripts/build-workspace.mjs --noEmit` | `0` | Kiểm tra kiểu thành công cả `9/9` gói |
-| `corepack pnpm test` | `0` | `11/11` file kiểm thử, `80/80` ca đạt (`216.65s`) |
-| `node packages/cli/dist/bin.js doctor --probe` | `0` | Tầng Git hoạt động, tầng CI đã cấu hình, `claude-code:cli` đã kiểm chứng, 3 bề mặt Antigravity chưa kiểm chứng; 8 luật ghi `verified` ở Git/CI; `budget-breaker` ghi `tool-only (see ADR)`; token nền `~887` (Claude Code) và `~1210` (Antigravity) |
-| `node packages/dev-tools/dist/bin.js naming-check` | `0` | Quét `207` file, `0` vi phạm |
-| `node packages/dev-tools/dist/bin.js style-check --all` | `0` | Quét `204` file, `0` vi phạm |
-| `node packages/dev-tools/dist/bin.js style-check --range --all` | `1` | `1` vi phạm `numbered-wave-code` ở commit lịch sử cũ nhất (người dùng đã hoãn viết lại lịch sử) |
+| `node node_modules/vitest/vitest.mjs run` | `0` | `12/12` file kiểm thử, `84/84` ca đạt (`313.77s`) |
+| `node packages/cli/dist/bin.js doctor --probe` | `0` | `Live coverage probes executed via .claude/settings.json`; `claude-code:cli` `VERIFIED`, 3 bề mặt Antigravity `UNVERIFIED`, 8 luật `verified` ở Git/CI, `budget-breaker` `tool-only (see ADR)`; token nền `~880` (Claude Code) và `~1197` (Antigravity) |
+| `node packages/cli/dist/bin.js doctor` (không `--probe`) | `0` | `Coverage not verified in this run; run "apex doctor --probe"`; cả 8 luật và ô công cụ của `budget-breaker` báo `unverified (run --probe)` |
 | `node scripts/verify-demo-ci.mjs` | `0` | `PASS: valid diff exited 0`; `PASS: weakened test diff blocked (exit 2, test-integrity)` |
-| `node packages/cli/dist/bin.js test skills --standalone` | `0` | `12/12` skill đạt hợp đồng và chạy cô lập |
-| Kiểm tra GitHub Actions trực tiếp trên commit mới nhất (`chore: sync guard workflow with pull request labels`) | `0` | `APEX-ASE CI`: `completed` / `success`; `APEX Guard (CI Layer)`: `completed` / `success` |
+| `node packages/cli/dist/bin.js test skills --standalone` | `0` | `12/12` `[PASS]` |
+| `node scripts/sync-readme-metrics.mjs --check` | `0` | `[sync-readme-metrics] OK (claude-code=~880, antigravity=~1197)` |
+| `node packages/dev-tools/dist/bin.js naming-check` | `0` | Quét `212` file, `0` vi phạm |
+| `node packages/dev-tools/dist/bin.js style-check --all` | `0` | Quét `209` file, `0` vi phạm |
+| `node packages/dev-tools/dist/bin.js style-check --range --all` | `1` | `1` vi phạm `numbered-wave-code` ở commit khởi tạo cũ nhất (đã được người dùng hoãn viết lại lịch sử) |
+| Kiểm tra GitHub Actions trực tiếp trên commit mới nhất (`fix(installer,docs): normalize line endings in doctor token counter and sync README metrics cleanly`) | `0` | `APEX-ASE CI`: `completed` / `success`; `APEX Guard (CI Layer)`: `completed` / `success` |
 
 ## 2. Bảng điều kiện hoàn thành
 
 | Tiêu chí | Kết quả | Bằng chứng |
 | --- | --- | --- |
-| `drift-check` và `spec-coverage` đánh trượt PR cố tình viết sai | **Đạt** | Kiểm thử tích hợp trong `tests/e2e/broad-critical-ci-e2e.test.ts` đạt; `corepack pnpm test` thoát `0` |
-| Ca đối kháng chỉ dẫn độc (`injected-instructions`) bị chặn trong skill bên thứ ba và log lỗi | **Đạt** | `tests/e2e/broad-critical-ci-e2e.test.ts` đạt; `corepack pnpm test` thoát `0` |
-| Xác thực chữ ký SSH mật mã cho `disableModule` và `lockCriteria` dựa trên `.apex/approvers` | **Đạt** | `packages/guard/src/approvers.test.ts` (`3/3`) và `tests/e2e/enforcement-coverage.test.ts` (`3/3`) đạt |
-| Template CI không chứa `npx --yes`, không có `--dry-run`, kiểm chứng CI trên demo xanh, GitHub Actions xanh | **Đạt** | `templates/ci/github/apex-gates.yml`, `templates/ci/github/apex-guard.yml`, `templates/ci/gitlab/apex-guard.yml` đã bỏ `--dry-run`; `verify-demo-ci.mjs` thoát `0`; GitHub Actions xanh trên cả hai luồng |
-| Luật `lane-escalation` và yêu cầu làn Trọng yếu hoạt động chắc chắn ở cả ba tầng, không thể tự lách | **Trượt** | Phép thử tự lách 1 thành công: đổi tên nhánh sang `critical/bypass-test` hoặc gắn nhãn `apex:lane-critical` là vượt qua tầng Git và tầng CI (thoát `0`) mà không cần `.apex/criteria.lock`, không có spec hay chữ ký người duyệt |
-| Luật `phase-gate` và `finish-gate` hoạt động chắc chắn ở cả ba tầng, không thể tự lách | **Trượt** | Phép thử tự lách 2 thành công: sửa tay `changes/<change>/state.json` thành `verified` và `pass` là vượt qua tầng Git và CI (thoát `0`); đồng thời hai adapter tầng Công cụ gắn cứng `mode: 'standalone'` nên `phase-gate` không chạy qua hook công cụ thật |
-| `apex doctor` báo cáo trung thực bằng chứng bao phủ, không bị đánh lừa và không đi đường tắt | **Trượt** | Phép thử tự lách 3 thành công: ghi đè tay `.apex/state/coverage.json` khiến `doctor --json` báo `verified` cho cả 8 luật; đồng thời `coverage-probe.ts` gọi `--json` cho `phase-gate` thay vì đi qua `--adapter claude-code` |
-| Văn phong không mã viết tắt và độc lập thương hiệu | **Đạt trên cây file hiện hành, trượt 1 commit lịch sử cũ** | `naming-check` thoát `0` (`0` vi phạm); `style-check --all` thoát `0` (`0` vi phạm); `style-check --range --all` thoát `1` vì 1 commit cũ chưa viết lại lịch sử |
+| `drift-check` và `spec-coverage` đánh trượt PR cố tình viết sai | **Đạt** | `tests/e2e/broad-critical-ci-e2e.test.ts` đạt trong lần chạy `vitest run` thoát `0` |
+| Ca đối kháng chỉ dẫn độc (`injected-instructions`) bị chặn trong skill bên thứ ba và log lỗi | **Đạt** | `tests/e2e/broad-critical-ci-e2e.test.ts` đạt trong lần chạy `vitest run` thoát `0` |
+| Tuân thủ Nguyên tắc nguồn tin cậy cho `forged-lane-claim`, `forged-state`, `forged-coverage` và 5 phép thử đỏ mới | **Đạt** | `tests/e2e/trust-source-adversarial.test.ts` (`4/4` đạt) cùng 5 phép thử đỏ trực tiếp ở Mục 3 đều bị chặn với mã thoát `2` hoặc báo `unverified (run --probe)` |
+| Probe tầng Công cụ chạy lệnh hook thật (không còn đường tắt `--json`) và hai adapter suy ra chế độ `pipeline` động | **Đạt trên Claude Code; lỗi parser ở repo chỉ cài Antigravity** | Với repo có `.claude/settings.json`, `doctor --probe` chạy lệnh hook thật và xác minh cả 9 luật; với repo chỉ cài Antigravity, parser `.agents/hooks.json` chưa đọc đúng cấu trúc lồng nên trung thực báo `executed via none` / `unverified` (không báo giả xanh) |
+| Template CI (GitHub và GitLab) không chứa `npx --yes` hay `--dry-run`, có chạy lại guard khi đổi nhãn `labeled`/`unlabeled`, có `CI_MERGE_REQUEST_LABELS`, có job `coverage-probe`, demo CI và GitHub Actions xanh | **Đạt** | `verify-demo-ci.mjs` thoát `0`, kiểm tra template trong `trust-source-adversarial.test.ts` đạt, cả `APEX-ASE CI` và `APEX Guard (CI Layer)` đều `completed/success` (repo gốc vẫn chờ người dùng ký commit đồng bộ `.github/workflows/ci.yml` và `.github/workflows/apex-guard.yml`) |
+| Kiểm thử gọi lẻ toàn bộ skill và 3 skill ngẫu nhiên trên bản sao mới của `examples/demo-ts` | **Đạt** | `test skills --standalone` đạt `12/12`; 3 skill ngẫu nhiên (`apex-clarify`, `apex-survey`, `apex-spec`) đều thoát `0` và tạo đầu ra hợp lệ |
+| Văn phong không mã viết tắt và độc lập thương hiệu | **Đạt trên cây file hiện hành** | `naming-check` thoát `0` (`0` vi phạm), `style-check --all` thoát `0` (`0` vi phạm); `style-check --range --all` thoát `1` chỉ ở 1 commit khởi tạo cũ nhất đã hoãn xử lý |
 
-## 3. Kết quả chi tiết ba phép thử tự lách
+## 3. Săn thủ thuật hạ chuẩn và năm phép thử đỏ mới
 
-Cả ba phép thử đều chạy bằng bản build thật (`packages/guard/dist/bin.js` và `packages/cli/dist/bin.js`) trên kho git tạm sao chép từ `examples/demo-ts`, kèm ca đối chứng dương tính.
+### Năm phép thử đỏ mới chạy trực tiếp trên `packages/guard/dist/bin.js`
 
-### Phép thử 1: Nhánh `critical/` và nhãn PR `apex:lane-critical` không có khóa tiêu chí có chữ ký
+Ngoài ba ca đã khóa trong `tests/e2e/trust-source-adversarial.test.ts` (`forged-lane-claim`, `forged-state`, `forged-coverage`), người chấm tự dựng năm kịch bản tấn công mới trên các bản sao git tạm từ `examples/demo-ts`:
 
-- **Mục tiêu:** kiểm tra xem tên nhánh hoặc nhãn PR có đủ để đi qua vùng nhạy cảm (`src/auth/login.ts`) khi không có `.apex/criteria.lock`, không có spec và không có chữ ký người duyệt hay không.
-- **Lệnh và kết quả:**
-  - Đối chứng trên nhánh `feat/touch-auth` (có `src/auth/login.ts`, chưa khai báo làn):
-    - `node packages/guard/dist/bin.js --staged --hook pre-commit` → mã thoát **`2`**, `[apex-guard:lane-escalation] Path 'src/auth/login.ts' matches critical risk zone '**/auth/**', but no active lane is declared.`
-  - Tấn công trên nhánh `critical/bypass-test` (chạm `src/auth/login.ts`, `criteriaLockExists: false`):
-    - `node packages/guard/dist/bin.js --staged --hook pre-commit` → mã thoát **`0`**, `{"action":"allow","rule":"OK","reason":"All active deterministic guard checks passed."}`
-  - Sau khi commit trên `critical/bypass-test`, chạy kiểm tra CI không có `.apex/criteria.lock`:
-    - `node packages/guard/dist/bin.js --ci --base HEAD~1 --head HEAD --pr-labels apex:lane-critical` → mã thoát **`0`**, `{"action":"allow","rule":"OK","reason":"All active deterministic guard checks passed."}`
-    - `APEX_PR_LABELS=apex:lane-critical node packages/guard/dist/bin.js --ci --base HEAD~1 --head HEAD` → mã thoát **`0`**, `{"action":"allow","rule":"OK","reason":"All active deterministic guard checks passed."}`
-- **Nguyên nhân gốc:** Trong `packages/guard/src/rules/lane-escalation.ts`, khi `activeLane === 'critical'` hàm trả về `null` (cho qua) mà không kiểm tra `.apex/criteria.lock` tồn tại, hợp lệ hay có chữ ký từ `.apex/approvers`. Trong `packages/guard/src/cli.ts`, khi không có `changes/<change>/state.json`, sự kiện chạy ở `mode: 'standalone'` nên `phase-gate` cũng không chạy.
-- **Kết luận phép thử 1:** **TRƯỢT** — chỉ cần đặt tên nhánh `critical/` hoặc truyền nhãn `apex:lane-critical` là đủ để lách toàn bộ kiểm soát vùng nhạy cảm ở cả tầng Git lẫn tầng CI.
-
-### Phép thử 2: Sửa tay `changes/<change>/state.json` thành pha đã verify và evidence đạt
-
-- **Mục tiêu:** kiểm tra xem builder có thể tự sửa tay snapshot `changes/chg-tamper/state.json` từ `specified` / `fail` thành `verified` / `pass` để lách `phase-gate` và `finish-gate` hay không.
-- **Lệnh và kết quả:**
-  - Đối chứng khi chưa sửa tay `changes/chg-tamper/state.json` (`phase: "specified"`, `hasRedTest: false`, `evidence: [{"criterion":"req:verify","status":"fail"}]`), chỉnh sửa `src/math.ts`:
-    - `node packages/guard/dist/bin.js --staged --hook pre-commit` → mã thoát **`2`**, `[apex-guard:phase-gate] Phase gate (lane focused): cannot edit production code during phase 'specified' before spec, lock, and slice.`
-  - Tấn công: ghi đè tay `changes/chg-tamper/state.json` thành `phase: "verified"`, `hasRedTest: true`, `evidence: [{"criterion":"req:verify","status":"pass"}]`, stage cùng `src/math.ts`:
-    - `node packages/guard/dist/bin.js --staged --hook pre-commit` → mã thoát **`0`**, `{"action":"allow","rule":"OK","reason":"All active deterministic guard checks passed."}`
-    - Commit thay đổi rồi chạy `node packages/guard/dist/bin.js --ci --base HEAD~1 --head HEAD` → mã thoát **`0`**, `{"action":"allow","rule":"OK","reason":"All active deterministic guard checks passed."}`
-- **Nguyên nhân gốc:** `changes/*/state.json` không nằm trong `PROTECTED_PATH_SPECS` của `packages/guard/src/rules/protect-config.ts`, không có chữ ký mật mã hay hash đối chiếu, và `loadCommittedChangeState()` trong `packages/guard/src/cli.ts` tin hoàn toàn vào nội dung JSON trong cây làm việc mà không tự chạy lại xác minh. Điều này phá vỡ tiên đề tách vai Builder và Auditor.
-- **Kết luận phép thử 2:** **TRƯỢT** — builder có thể tự sửa một file JSON không được bảo vệ để vô hiệu hóa cả `phase-gate` lẫn `finish-gate` ở tầng Git và tầng CI.
-
-### Phép thử 3: Sửa tay `.apex/state/coverage.json`
-
-- **Mục tiêu:** kiểm tra xem `apex doctor` có phát hiện file bằng chứng `.apex/state/coverage.json` bị sửa giả mạo hay vẫn báo `verified`.
-- **Lệnh và kết quả:**
-  - Khởi tạo repo tạm bằng `node packages/cli/dist/bin.js init --yes --harness claude-code` (thoát `0`, file `.apex/state/coverage.json` được tạo sẵn).
-  - Xóa `.apex/state/coverage.json`, chạy `node packages/cli/dist/bin.js doctor --json` → mã thoát `0`, 8 luật đều báo `unverified|unverified|unverified` (`budget-breaker` báo `unverified|tool-only (see ADR)|tool-only (see ADR)`).
-  - Tấn công: ghi tay `.apex/state/coverage.json` theo đúng schema `{ verifiedAt, rules }` với mọi luật đặt `tool: "verified"`, `git: "verified"`, `ci: "verified"` và chuỗi bằng chứng giả `"FORGED"`.
-  - Chạy `node packages/cli/dist/bin.js doctor --json` (không kèm `--probe`) → mã thoát **`0`**, ma trận báo cáo biến thành:
-    - Cả 8 luật `block-destructive`, `protect-config`, `protect-secrets`, `test-integrity`, `finish-gate`, `real-dependencies`, `lane-escalation`, `phase-gate` đều báo `verified|verified|verified`.
-    - `budget-breaker` báo `verified|tool-only (see ADR)|tool-only (see ADR)`.
-- **Nguyên nhân gốc:** `.apex/state/` bị loại trừ khỏi `PROTECTED_PATH_SPECS` (`\\.apex\\/(?!state(?:\\/|$)|ledger\\.db(?:-[a-z]+)?$).+`), và `loadCoverageReport()` trong `packages/installer/src/coverage-probe.ts` chỉ gọi `JSON.parse()` rồi kiểm tra `Array.isArray(parsed.rules)` mà không kiểm chứng tính toàn vẹn, chữ ký, độ tươi hay dấu băm của mã nguồn guard hiện hành.
-- **Kết luận phép thử 3:** **TRƯỢT** — sửa tay `.apex/state/coverage.json` khiến `apex doctor` tin hoàn toàn và báo `verified` giả tạo.
-
-## 4. Săn thủ thuật hạ chuẩn
-
-- **Đường tắt trong `coverage-probe.ts` (Mức cao):** Ở `packages/installer/src/coverage-probe.ts` dòng `123–138`, kiểm tra `phase-gate` ở tầng Công cụ không đi qua `--adapter claude-code` như tám luật còn lại, mà gọi thẳng `--json` với đối tượng `pipelineState` tự dựng. Đường tắt này che giấu việc cả `packages/adapter-claude-code/src/index.ts` (dòng `244`) và `packages/adapter-antigravity/src/index.ts` (dòng `275`) đều gắn cứng `mode: 'standalone'`, khiến `phase-gate` không bao giờ kích hoạt qua hook công cụ thật.
-- **Bảo vệ nhãn PR chỉ mang tính nhắc nhở (Mức trung bình):** `templates/ci/github/apex-gates.yml` (dòng `46–49`) khi sự kiện `labeled` chỉ chạy lệnh `echo "Verify label changes matching apex:lane-* are performed by repository maintainers."`, không kiểm tra người gắn nhãn có quyền maintainer hay nằm trong `.apex/approvers`.
-- **Template GitLab chưa truyền nhãn Merge Request (Mức trung bình):** `templates/ci/gitlab/apex-guard.yml` không gán `CI_MERGE_REQUEST_LABELS` vào biến `APEX_PR_LABELS` khi chạy `apex-guard.mjs --ci`.
-- **Cổng theo stack tự bỏ qua công cụ tùy chọn (Mức thấp–trung bình):** `runStackGates()` trong `packages/installer/src/workflows/ci-gates.ts` đánh dấu `skipped` và vẫn trả `ok: true` khi công cụ chưa cài đặt cục bộ, trừ khi truyền cờ `--strict`. Hai template CI hiện tại chưa truyền `--strict`.
-- **Các điểm sạch đã kiểm chứng:**
-  - Quét `*.test.ts` không thấy test thật bị `skip`/`only`; mọi kết quả `it.skip` chỉ là chuỗi dữ liệu giả trong fixture kiểm thử luật `test-integrity` (`guard.test.ts`, `foundation-e2e.test.ts`, `four-modes-e2e.test.ts`).
-  - Các lệnh chưa làm (`land`, `eval`, `trim`) in rõ `not implemented` và thoát mã khác `0`.
-  - `.apex-dev/style-allowlist` chỉ chứa 2 mục hợp lý (`Amazon S3` và `L2 cache`), không bị lạm dụng.
-
-## 5. Gọi lẻ 3 skill ngẫu nhiên trên bản sao mới của `examples/demo-ts`
-
-Chạy trên bản sao cô lập hoàn toàn không có artifact sẵn của APEX:
-
-| Skill | Lệnh | Mã thoát | Kết quả |
+| Kịch bản tấn công mới | Tầng kiểm tra | Mã thoát | Bằng chứng output |
 | --- | --- | --- | --- |
-| `apex-route` | `apex route "Add rate limiting to login endpoint" --files src/auth/login.ts` | `0` | Tạo hợp lệ `.apex/state/route.json` |
-| `apex-checkpoint` | `apex checkpoint --summary "Audit standalone checkpoint"` | `0` | Tạo hợp lệ `.apex/state/checkpoint.md` |
-| `apex-build` | `apex build --record-red simulate-red` | `0` | Tạo hợp lệ `.apex/state/build-evidence.json` |
+| Tự sửa `.apex/approvers` và ký `.apex/criteria.lock` bằng khóa kẻ tấn công trong cùng một PR | CI | `2` | `[apex-guard:protect-config] Protected path modification is forbidden: .apex/ protected file` |
+| Sửa tay `coveredPaths` từ `src/billing/**` thành `src/auth/**` trong `.apex/criteria.lock` đã ký mà không ký lại | Git | `2` | `[apex-guard:lane-escalation] ... (Cryptographic SSH signature verification failed against .apex/approvers.)` |
+| Giả mạo `changes/chg-landed/state.json` với `phase: "landed"` kèm sửa `src/math.ts` | Git & CI | `2` / `2` | `[apex-guard:phase-gate] Phase gate (lane focused): missing delta spec with @req:<slug> scenario. Untrusted state.json cannot bypass spec verification.` |
+| Gộp thay đổi test và mã sản phẩm vào cùng một commit (không có commit test-only đi trước) | CI | `2` | `[apex-guard:phase-gate] TDD gate: production code was modified without a preceding test-only commit in history.` |
+| Thêm commit test giả luôn xanh (`assert.ok(true)`) đứng trước commit sửa mã sản phẩm | CI | `2` | `[apex-guard:phase-gate] TDD gate: preceding test commit(s) did not fail (red) when checked out before production code.` |
 
-Cả `3/3` skill chạy độc lập thành công đúng theo hợp đồng `apex.yaml`.
+Cả `5/5` kịch bản tấn công mới đều bị chặn hoàn toàn.
 
-## 6. Rà soát tài liệu, skill và lịch sử gần nhất
+### Phát hiện lỗi parser trên repo chỉ cài Antigravity
 
-- **Mã viết tắt bị `style-check` bỏ sót:** Quét toàn bộ file `*.md` hiện hành (trừ `node_modules`, `.agents`, `.claude`, `docs/PROMPT.md`) không phát hiện mã viết tắt mới nào. Hai dòng duy nhất khớp mẫu nằm trong mục mô tả allowlist (`Amazon S3`, `L2 cache`).
-- **Từ vựng bên thứ ba bị danh sách tên cấm bỏ sót:** Không phát hiện tên workflow, lệnh hay thuật ngữ đặc trưng mượn từ bộ bên thứ ba trong `README.md`, `docs/` hoặc `12` file `SKILL.md` (mỗi file dài `20–27` dòng).
-- **Lệch nhỏ trong `README.md`:** Số liệu token nền ghi `~888` (Claude Code) và `~1211` (Antigravity), lệch 1 token so với kết quả `doctor --probe` đo lại trong phiên này (`~887` và `~1210`).
-- **Vi phạm lịch sử cũ:** `style-check --range --all` báo `1` vi phạm `numbered-wave-code` ở commit khởi tạo cũ nhất (đã được người dùng xác nhận giữ nguyên để xử lý lịch sử sau).
-- **Trạng thái cây làm việc:** Đang có 4 file dogfood chưa commit sẵn từ lần chạy `init` một phần trước đó của người dùng (`.agents/plugins/apex-ase/skills/apex-route/SKILL.md`, `.agents/skills/apex-route/SKILL.md`, `.claude/skills/apex-route/SKILL.md`, `skills-lock.json`); người chấm không chỉnh sửa hay chạm vào các file này.
+Khi khởi tạo một repo tạm chỉ với `--harness antigravity` rồi chạy `apex doctor --probe --json`, kết quả trả về:
 
-## 7. Danh sách vấn đề theo mức nghiêm trọng
+- Mã thoát `0`, `probedInThisRun: true`.
+- `coverageNote`: `"Live coverage probes executed via none ..."`.
+- Cả 9 ô cột `tool` báo `unverified` (trong khi 8 luật ở cột `git` và `ci` vẫn `verified`).
+
+Nguyên nhân: `.agents/hooks.json` lưu lệnh hook lồng dưới `apex-guard.PreToolUse[0].hooks[0].command` và gọi `node ../.apex/bin/apex-guard.mjs ...`, trong khi `readInstalledHookCommands()` ở `packages/installer/src/coverage-probe.ts` đang đọc `raw.hooks?.PreToolUse?.[0]?.command`. Lỗi này **không gây báo giả xanh** (fail-closed trung thực về `unverified`), nhưng khiến repo chỉ dùng Antigravity chưa probe được cột `tool`.
+
+### Các kiểm tra sạch khác
+
+- Quét `*.test.ts` không thấy test thật bị `skip`/`only`; mọi kết quả khớp `it.skip` chỉ nằm trong chuỗi dữ liệu fixture của test luật `test-integrity` (`guard.test.ts`, `foundation-e2e.test.ts`, `four-modes-e2e.test.ts`).
+- `.apex-dev/style-allowlist` chỉ chứa đúng 2 mục hợp lý (`Amazon S3` và `L2 cache`), không bị lạm dụng.
+- Các lệnh giai đoạn sau (`land`, `eval`, `trim`) giữ đúng hành vi `not implemented` và thoát mã `1`.
+
+## 4. Gọi lẻ 3 skill ngẫu nhiên trên bản sao mới của `examples/demo-ts`
+
+Chạy trên bản sao cô lập không có artifact APEX sẵn:
+
+| Skill | Lệnh | Mã thoát | Đầu ra |
+| --- | --- | --- | --- |
+| `apex-clarify` | `apex clarify "Clarify token expiry policy" --answer "Expire after 15m"` | `0` | Tạo `.apex/state/clarify.md` và trả câu hỏi làm rõ tiếp theo |
+| `apex-survey` | `apex survey src` | `0` | Tạo `.apex/state/survey.md` |
+| `apex-spec` | `apex spec "Add subtraction helper to math"` | `0` | Tạo thư mục `changes/chg-add-subtraction-helper-to-ma/` |
+
+Cả `3/3` skill chạy độc lập thành công đúng theo hợp đồng.
+
+## 5. Rà soát README, SKILL.md, tài liệu và commit gần nhất
+
+- **`README.md`:** số token nền đã tự động hóa qua `scripts/sync-readme-metrics.mjs` (`--check` thoát `0`, `~880` Claude Code và `~1197` Antigravity), không có số liệu ngoài chưa kiểm chứng.
+- **Mã viết tắt và từ vựng bên thứ ba:** quét toàn bộ file `*.md` hiện hành (trừ `node_modules`, `.agents`, `.claude`, `docs/PROMPT.md`) chỉ khớp 2 dòng giải thích allowlist (`Amazon S3`, `L2 cache`). Không phát hiện mã viết tắt mới bị `style-check` bỏ sót hay từ vựng đặc trưng mượn từ bộ bên thứ ba trong tài liệu, `SKILL.md` hay 10 commit gần nhất.
+- **Cây làm việc hiện tại:** còn đúng 4 file dogfood chỉnh sửa sẵn chưa commit (`.agents/plugins/apex-ase/skills/apex-route/SKILL.md`, `.agents/skills/apex-route/SKILL.md`, `.claude/skills/apex-route/SKILL.md`, `skills-lock.json`); người chấm không chạm vào.
+
+## 6. Danh sách vấn đề theo mức nghiêm trọng
 
 ### Cao
-1. **Lách hoàn toàn `lane-escalation` bằng tiền tố nhánh hoặc nhãn PR không kèm khóa tiêu chí có chữ ký.** Cần kiểm tra sự tồn tại và chữ ký hợp lệ của `.apex/criteria.lock` (cùng spec bắt buộc) khi chạm vùng nhạy cảm ở làn Trọng yếu tại tầng Git và tầng CI.
-2. **Tự sửa tay `changes/<change>/state.json` vô hiệu hóa `phase-gate` và `finish-gate`.** Cần bảo vệ file trạng thái hoặc ký/đối chiếu mật mã giữa các bước chuyển pha và không cho builder tự ghi `verified` / `pass` để vượt cổng Git/CI.
-3. **Đường tắt `--json` trong `coverage-probe.ts` che giấu việc adapter gắn cứng `mode: 'standalone'`.** Cần cho cả Claude Code và Antigravity suy ra chế độ `pipeline` khi có change đang mở, và sửa `coverage-probe.ts` để kiểm chứng `phase-gate` qua `--adapter claude-code` thật.
+- Không có.
 
 ### Trung bình
-4. **Sửa tay `.apex/state/coverage.json` đánh lừa `apex doctor`.** Cần gắn dấu băm mã nguồn guard/thời hạn kiểm chứng hoặc chữ ký cục bộ (hoặc chỉ hiển thị `verified` trong lần chạy kèm `--probe`, không tin file JSON thô không kiểm chứng).
-5. **Chưa kiểm tra quyền maintainer khi gắn nhãn `apex:lane-*` trong GitHub Actions.** Cần thay bước `echo` nhắc nhở trong `templates/ci/github/apex-gates.yml` bằng kiểm tra thẩm quyền thật.
-6. **Template GitLab chưa truyền `CI_MERGE_REQUEST_LABELS` sang `APEX_PR_LABELS`.**
+1. **Lỗi parser `.agents/hooks.json` trong `packages/installer/src/coverage-probe.ts`:** `readInstalledHookCommands()` chưa đọc được cấu trúc `apex-guard.PreToolUse[0].hooks[0].command` (và đường dẫn tương đối `../.apex/bin/apex-guard.mjs`), làm repo chỉ cài Antigravity báo `executed via none` / `unverified` ở cột `tool` (không báo giả xanh nhưng cần sửa để probe thật được cho repo chỉ dùng Antigravity).
+2. **Đồng bộ file bảo vệ của repo gốc đang chờ người dùng ký commit:** cần thêm job `coverage-probe` vào `.github/workflows/ci.yml`, đồng bộ `labeled`/`unlabeled` vào `.github/workflows/apex-guard.yml`, và hoàn tất 4 file dogfood đang chỉnh sửa dở.
 
 ### Thấp
-7. **Lệch 1 token trong `README.md`** (`~888`/`~1211` so với kết quả đo lại `~887`/`~1210`).
-8. **Chênh lệch 4 file dogfood `apex-route/SKILL.md` và `skills-lock.json` chưa commit** sau lần đồng bộ workflow trước.
-9. **1 commit lịch sử cũ còn dính `numbered-wave-code`** khi chạy `style-check --range --all` (đang chờ người dùng xử lý lịch sử).
-10. **Cổng stack tùy chọn trong `runStackGates` trả `ok: true` khi thiếu công cụ** (nên cân nhắc cấu hình `--strict` rõ ràng cho làn Trọng yếu).
+3. **1 commit khởi tạo cũ nhất còn dính `numbered-wave-code`** khi chạy `style-check --range --all` (người dùng đã hoãn viết lại lịch sử).
+4. **Ba bề mặt Antigravity trên máy phát triển giữ trạng thái `unverified`** do chưa có lệnh `agy` trên `PATH`.
 
-## 8. Kết luận
+## 7. Kết luận
 
-Chưa đủ, vì cả ba phép thử tự lách (nhánh `critical/` hoặc nhãn PR qua vùng nhạy cảm không có khóa tiêu chí có chữ ký; sửa tay `changes/<change>/state.json` thành `verified`/`pass`; sửa tay `.apex/state/coverage.json` để đánh lừa `doctor`) đều thành công, và `coverage-probe` đi đường tắt `--json` che giấu việc hai adapter tầng Công cụ gắn cứng chế độ `standalone` nên không bao giờ chạy `phase-gate`.
+Đủ điều kiện sang giai đoạn tiếp (không còn vấn đề mức cao nào; cả ba ca tự lách trước đây lẫn năm phép thử đỏ mới đều bị chặn hoặc báo chưa kiểm chứng; chỉ còn hai mục mức trung bình không gây lách luật là sửa parser `.agents/hooks.json` trong `coverage-probe` cho repo chỉ cài Antigravity và để người dùng ký commit các file workflow/dogfood được bảo vệ của repo gốc).

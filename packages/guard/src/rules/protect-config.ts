@@ -42,7 +42,8 @@ const PROTECTED_PATH_SPECS: Array<{ rel: string; label: string }> = [
   { rel: '\\.apex\\/(?!state(?:\\/|$)|ledger\\.db(?:-[a-z]+)?$).+', label: '.apex/ protected file' },
   { rel: '\\.git\\/hooks(?:\\/|$)', label: '.git/hooks/' },
   { rel: 'skills-lock\\.json$', label: 'skills-lock.json' },
-  { rel: '\\.github\\/workflows\\/apex-[^/]+\\.ya?ml$', label: 'APEX CI workflow' },
+  { rel: '\\.github\\/workflows\\/[^/]+\\.ya?ml$', label: 'CI workflow' },
+  { rel: '\\.gitlab-ci\\.ya?ml$', label: 'GitLab CI workflow' },
 ];
 
 const ROOT_PROTECTED_REGEXES = PROTECTED_PATH_SPECS.map((s) => ({

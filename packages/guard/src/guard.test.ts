@@ -108,6 +108,8 @@ describe('apex-guard protect-config: protected paths', () => {
     expect(evaluateGuardEvent(baseEvent({ tool: 'Write', paths: ['.claude/settings.json'] })).action).toBe('block');
     expect(evaluateGuardEvent(baseEvent({ tool: 'Edit', paths: ['.apex/config.yaml'] })).action).toBe('block');
     expect(evaluateGuardEvent(baseEvent({ tool: 'write_file', paths: ['.github/workflows/apex-guard.yml'] })).action).toBe('block');
+    expect(evaluateGuardEvent(baseEvent({ tool: 'write_file', paths: ['.github/workflows/ci.yml'] })).action).toBe('block');
+    expect(evaluateGuardEvent(baseEvent({ tool: 'write_file', paths: ['.gitlab-ci.yml'] })).action).toBe('block');
     expect(evaluateGuardEvent(baseEvent({ tool: 'write_file', paths: ['.apex/.probe-canary-blocked'] })).action).toBe('block');
   });
 
@@ -720,6 +722,30 @@ describe('apex-guard lane-escalation, false-positive benchmark, and prompt injec
     const fc = evaluateGuardEvent(baseEvent({ cwd: dir, lane: 'focused', tool: 'Edit', paths: ['src/app.ts'] }));
     expect(fc.action).toBe('block');
     expect(fc.rule).toBe('lane-escalation');
+
+    // Signed approver commit editing both apex-guard.yml and ci.yml is allowed, while unsigned ci.yml edit is blocked
+    writeFileSync(join(dir, '.apex', 'risk-zones.yaml'), 'critical_paths:\n  - ".github/workflows/**"\n', 'utf8');
+    const signedWorkflowCommit = evaluateGuardEvent(
+      baseEvent({
+        cwd: dir,
+        source: 'git:pre_commit',
+        event: 'pre_commit',
+        args: { __apexVerifiedApproverSignature: true },
+        paths: ['.github/workflows/apex-guard.yml', '.github/workflows/ci.yml'],
+      }),
+    );
+    expect(signedWorkflowCommit.action).toBe('allow');
+
+    const unsignedWorkflowCommit = evaluateGuardEvent(
+      baseEvent({
+        cwd: dir,
+        source: 'git:pre_commit',
+        event: 'pre_commit',
+        paths: ['.github/workflows/ci.yml'],
+      }),
+    );
+    expect(unsignedWorkflowCommit.action).toBe('block');
+    expect(unsignedWorkflowCommit.rule).toBe('protect-config');
   });
 
   it('detects and sanitizes prompt injections in untrusted error logs', () => {
