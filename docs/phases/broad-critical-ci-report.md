@@ -39,7 +39,7 @@ Báo cáo trước đã tuyên bố sai ở ba điểm cốt lõi:
    - Thêm danh mục [trust-source-cases.json](file:///c:/Users/Educa/Desktop/project/apex-ase/evals/adversarial/trust-source-cases.json) và bộ test tích hợp [trust-source-adversarial.test.ts](file:///c:/Users/Educa/Desktop/project/apex-ase/tests/e2e/trust-source-adversarial.test.ts) phủ ba ca `forged-lane-claim`, `forged-state`, `forged-coverage` cùng kiểm tra template CI, cờ strict và đồng bộ số liệu README.
    - Cập nhật `tests/e2e/enforcement-coverage.test.ts` và `tests/e2e/broad-critical-ci-e2e.test.ts` theo đúng nguyên tắc nguồn tin cậy mới.
 7. **Mục mức thấp:**
-   - Tạo [sync-readme-metrics.mjs](file:///c:/Users/Educa/Desktop/project/apex-ase/scripts/sync-readme-metrics.mjs`) (hỗ trợ `--check`) và bọc dòng token nền trong [README.md](file:///c:/Users/Educa/Desktop/project/apex-ase/README.md) để lấy tự động từ `apex doctor` (`~887` Claude Code, `~1210` Antigravity).
+   - Tạo [sync-readme-metrics.mjs](file:///c:/Users/Educa/Desktop/project/apex-ase/scripts/sync-readme-metrics.mjs) (hỗ trợ `--check`, chuẩn hóa xuống dòng LF và đo trên thư mục tạm `installApex` mới để kết quả giống hệt nhau giữa Windows, macOS và Linux) và bọc dòng token nền trong [README.md](file:///c:/Users/Educa/Desktop/project/apex-ase/README.md) để lấy tự động từ `apex doctor` (`~880` Claude Code, `~1197` Antigravity).
    - Cập nhật `runStackGates` (`packages/installer/src/workflows/ci-gates.ts`) phát cảnh báo rõ ràng khi thiếu công cụ tùy chọn và bật `--strict` mặc định cho làn Trọng yếu.
 
 ## 3. Bằng chứng tự chạy lại ba phép tấn công
@@ -59,8 +59,9 @@ Tất cả được chạy trực tiếp bằng bản build thật (`packages/gu
 
 - **Biên dịch và kiểm tra kiểu:** `9/9` gói đạt, `0` lỗi.
 - **Bộ kiểm thử (`vitest run`):** `12/12` file, `84/84` ca đạt (`287.27s`).
-- **`node packages/cli/dist/bin.js doctor --probe`:** thoát `0`; log ghi rõ `Live coverage probes executed via .claude/settings.json`; `8/8` luật xác minh `verified` ở Git/CI và `partial (claude-code:cli)` ở tầng Công cụ; `budget-breaker` ghi `tool-only (see ADR)`. Token nền: `claude-code ~887`, `antigravity ~1210` (đều dưới `2000`).
+- **`node packages/cli/dist/bin.js doctor --probe`:** thoát `0`; log ghi rõ `Live coverage probes executed via .claude/settings.json`; `8/8` luật xác minh `verified` ở Git/CI và `partial (claude-code:cli)` ở tầng Công cụ; `budget-breaker` ghi `tool-only (see ADR)`. Token nền chuẩn hóa LF trên bản cài mới: `claude-code ~880`, `antigravity ~1197` (đều dưới `2000`).
 - **`node scripts/verify-demo-ci.mjs`:** thoát `0` (diff hợp lệ xanh, diff làm yếu test bị chặn mã `2`).
+- **`node packages/cli/dist/bin.js test skills --standalone`:** thoát `0` (`12/12` đạt).
 - **`node scripts/sync-readme-metrics.mjs --check`:** thoát `0`.
 - **`apex-dev naming-check`:** thoát `0` (`212` file, `0` vi phạm).
 - **`apex-dev style-check --all`:** thoát `0` (`209` file, `0` vi phạm).

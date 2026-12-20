@@ -36,7 +36,7 @@ All figures below come directly from APEX-ASE's own test and check suites (no ex
 - **Dependency false-positive benchmark:** `0/24` (`0.0%`) false positives across legitimate near-name npm and PyPI packages, with `4/4` synthetic typosquats blocked.
 - **Standalone skill verification:** `12/12` skills pass contract and isolated execution checks (`apex test skills --standalone`).
 <!-- apex-metrics:begin -->
-- **Baseline token overhead (limit `< 2000`):** measured directly via `apex doctor` at `~887` tokens (Claude Code) and `~1210` tokens (Antigravity).
+- **Baseline token overhead (limit `< 2000`):** measured directly via `apex doctor` at `~880` tokens (Claude Code) and `~1197` tokens (Antigravity).
 <!-- apex-metrics:end -->
 - **Demo CI verification:** `node scripts/verify-demo-ci.mjs` confirms valid diffs exit `0` and weakened test diffs exit `2` (`test-integrity`).
 - **Style and brand checks:** enforced across files and commit history by `apex-dev style-check` and `apex-dev naming-check`.

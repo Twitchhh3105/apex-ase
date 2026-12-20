@@ -54,7 +54,7 @@ const ALL_GUARD_RULES = [
 const TOOL_ONLY_RULES = new Set(['budget-breaker']);
 
 function estimateTokens(text: string): number {
-  return Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
+  return Math.ceil(Buffer.byteLength(text.replace(/\r\n/g, '\n'), 'utf8') / 4);
 }
 
 function getGitHooksPath(repoRoot: string): string | null {

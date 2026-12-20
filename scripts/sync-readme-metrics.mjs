@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -11,8 +12,23 @@ const END_MARKER = '<!-- apex-metrics:end -->';
 
 async function main() {
   const installerUrl = pathToFileURL(join(repoRoot, 'packages', 'installer', 'dist', 'index.js')).href;
-  const { runDoctor } = await import(installerUrl);
-  const report = await runDoctor(repoRoot, { probe: false, kitRoot: repoRoot });
+  const { installApex, runDoctor } = await import(installerUrl);
+
+  const tmpDir = mkdtempSync(join(tmpdir(), 'apex-readme-metrics-'));
+  let report;
+  try {
+    await installApex({
+      repoRoot: tmpDir,
+      profile: 'minimal',
+      harnesses: ['claude-code', 'antigravity'],
+      kitRoot: repoRoot,
+      yes: true,
+      runProbe: false,
+    });
+    report = await runDoctor(tmpDir, { probe: false, kitRoot: repoRoot });
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 
   const cc = report.tokenOverhead['claude-code'];
   const agy = report.tokenOverhead['antigravity'];
