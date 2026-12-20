@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
+import { verifyCriteriaLockApprovals } from '../approvers.js';
 import type { GuardDecision, GuardEvent, LaneId } from '../contracts.js';
 import { openLedger } from '../ledger.js';
 import { extractTargetPaths, isProtectedPath } from './protect-config.js';
@@ -224,17 +225,55 @@ export function checkLaneEscalation(event: GuardEvent): GuardDecision | null {
     return null;
   }
 
+  const isGitOrCi = event.event === 'pre_commit' || event.event === 'pre_push' || event.source === 'ci';
+  const hit = matched[0];
+
+  // Trust-source principle: on Git and CI, branch prefixes and PR labels can only raise requirements,
+  // never unlock sensitive paths. Touching a critical risk zone requires a cryptographically signed
+  // critical approval in .apex/criteria.lock covering every matched sensitive path.
+  if (isGitOrCi) {
+    const approversRef = typeof event.args?.approversRef === 'string' ? event.args.approversRef : 'HEAD';
+    const approvalCheck = verifyCriteriaLockApprovals(event.cwd, {
+      requiredLane: 'critical',
+      requiredPaths: matched.map((m) => m.path),
+      approversRef,
+    });
+    if (approvalCheck.approved) {
+      return null;
+    }
+    return {
+      action: 'block',
+      rule: 'lane-escalation',
+      reason: `Path '${hit.path}' matches critical risk zone '${hit.pattern}'. Branch names and PR labels cannot authorize sensitive paths; a signed critical approval in .apex/criteria.lock covering the touched path(s) is required (${approvalCheck.reason}).`,
+      details: { path: hit.path, pattern: hit.pattern, requiredLane: 'critical', approvalReason: approvalCheck.reason },
+    };
+  }
+
   const activeLane = resolveActiveLane(event);
   if (activeLane === 'critical') {
+    // On tool layer, if .apex/approvers is configured, verify signed criteria lock early too.
+    if (existsSync(join(event.cwd, '.apex', 'approvers'))) {
+      const approvalCheck = verifyCriteriaLockApprovals(event.cwd, {
+        requiredLane: 'critical',
+        requiredPaths: matched.map((m) => m.path),
+      });
+      if (!approvalCheck.approved) {
+        return {
+          action: 'block',
+          rule: 'lane-escalation',
+          reason: `Path '${hit.path}' matches critical risk zone '${hit.pattern}'. Lane 'critical' still requires a signed critical approval in .apex/criteria.lock covering the touched path(s) (${approvalCheck.reason}).`,
+          details: { path: hit.path, pattern: hit.pattern, activeLane, requiredLane: 'critical' },
+        };
+      }
+    }
     return null;
   }
 
-  const hit = matched[0];
   if (!activeLane) {
     return {
       action: 'block',
       rule: 'lane-escalation',
-      reason: `Path '${hit.path}' matches critical risk zone '${hit.pattern}', but no active lane is declared. Declare lane 'critical' (via active change, branch prefix 'critical/', or PR label 'apex:lane-critical') before modifying it.`,
+      reason: `Path '${hit.path}' matches critical risk zone '${hit.pattern}', but no active lane is declared. Declare lane 'critical' and add a signed approval in .apex/criteria.lock covering it before modifying.`,
       details: { path: hit.path, pattern: hit.pattern, activeLane: null, requiredLane: 'critical' },
     };
   }
@@ -242,7 +281,7 @@ export function checkLaneEscalation(event: GuardEvent): GuardDecision | null {
   return {
     action: 'block',
     rule: 'lane-escalation',
-    reason: `Path '${hit.path}' matches critical risk zone '${hit.pattern}' while active lane is '${activeLane}'. Re-route this change to lane 'critical' before modifying it.`,
+    reason: `Path '${hit.path}' matches critical risk zone '${hit.pattern}' while active lane is '${activeLane}'. Re-route this change to lane 'critical' with a signed approval in .apex/criteria.lock before modifying it.`,
     details: { path: hit.path, pattern: hit.pattern, activeLane, requiredLane: 'critical' },
   };
 }

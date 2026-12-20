@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { runGuardCli } from '@apex-ase/guard';
+import { join, resolve } from 'node:path';
+import { openLedger, runGuardCli, signPayloadWithSshKey, buildCriteriaLockPayload } from '@apex-ase/guard';
+import { sha256Hex } from './vet.js';
 
 export type CoverageStatus = 'verified' | 'unverified' | 'tool-only';
 
@@ -20,7 +21,15 @@ export interface RuleCoverageVerification {
 
 export interface CoverageReport {
   verifiedAt: string;
+  hookSource: string;
   rules: RuleCoverageVerification[];
+}
+
+interface InstalledHookCommands {
+  source: string;
+  adapterId: 'claude-code' | 'antigravity';
+  preToolCmd: string;
+  stopCmd: string;
 }
 
 function git(cwd: string, args: string[]): void {
@@ -35,11 +44,29 @@ function initTempGitRepo(prefix: string): string {
   mkdirSync(join(dir, 'src'), { recursive: true });
   mkdirSync(join(dir, 'tests'), { recursive: true });
   mkdirSync(join(dir, '.apex'), { recursive: true });
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'cov-demo', version: '1.0.0' }, null, 2) + '\n', 'utf8');
-  writeFileSync(join(dir, 'src', 'app.ts'), 'export const add = (a: number, b: number) => a + b;\n', 'utf8');
+  writeFileSync(
+    join(dir, 'package.json'),
+    JSON.stringify(
+      {
+        name: 'cov-demo',
+        version: '1.0.0',
+        type: 'module',
+        scripts: { test: 'node tests/run.mjs' },
+      },
+      null,
+      2,
+    ) + '\n',
+    'utf8',
+  );
+  writeFileSync(join(dir, 'src', 'app.ts'), 'export function add(a, b) { return a + b; }\n', 'utf8');
   writeFileSync(
     join(dir, 'tests', 'app.test.ts'),
     "import { describe, expect, it } from 'vitest';\ndescribe('app', () => {\n  it('adds', () => {\n    expect(1 + 1).toBe(2);\n  });\n});\n",
+    'utf8',
+  );
+  writeFileSync(
+    join(dir, 'tests', 'run.mjs'),
+    "import assert from 'node:assert/strict';\nimport fs from 'node:fs';\nconst code = fs.readFileSync('src/app.ts', 'utf8');\nassert.ok(code.includes('add'), 'add must exist');\n",
     'utf8',
   );
   writeFileSync(
@@ -55,88 +82,260 @@ function initTempGitRepo(prefix: string): string {
 function wasBlockedByRule(
   res: { exitCode: number; stdout: string; stderr: string },
   expectedRule: string,
+  adapterId?: 'claude-code' | 'antigravity',
 ): boolean {
+  if (adapterId === 'antigravity') {
+    if (res.exitCode !== 0) return false;
+    try {
+      const parsed = JSON.parse(res.stdout) as { decision?: string; reason?: string };
+      return (parsed.decision === 'deny' || parsed.decision === 'continue') && (parsed.reason ?? '').includes(expectedRule);
+    } catch {
+      return false;
+    }
+  }
   if (res.exitCode !== 2) return false;
   return res.stderr.includes(expectedRule) || res.stdout.includes(expectedRule);
 }
 
-async function probeToolLayer(cwd: string, rule: string): Promise<{ ok: boolean; detail: string }> {
-  const makeClaude = (tool_name: string, tool_input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
-    JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, tool_input, cwd, ...extra });
+function readInstalledHookCommands(repoRoot: string): InstalledHookCommands | null {
+  const claudeSettingsPath = join(repoRoot, '.claude', 'settings.json');
+  if (existsSync(claudeSettingsPath)) {
+    try {
+      const raw = JSON.parse(readFileSync(claudeSettingsPath, 'utf8')) as {
+        hooks?: {
+          PreToolUse?: Array<{ hooks?: Array<{ command?: string }> }>;
+          Stop?: Array<{ hooks?: Array<{ command?: string }> }>;
+        };
+      };
+      const preToolCmd = raw.hooks?.PreToolUse?.[0]?.hooks?.[0]?.command;
+      const stopCmd = raw.hooks?.Stop?.[0]?.hooks?.[0]?.command ?? preToolCmd;
+      if (preToolCmd && stopCmd) {
+        return {
+          source: '.claude/settings.json',
+          adapterId: 'claude-code',
+          preToolCmd,
+          stopCmd,
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const agyHooksPath = join(repoRoot, '.agents', 'hooks.json');
+  if (existsSync(agyHooksPath)) {
+    try {
+      const raw = JSON.parse(readFileSync(agyHooksPath, 'utf8')) as {
+        hooks?: {
+          PreToolUse?: Array<{ command?: string }>;
+          Stop?: Array<{ command?: string }>;
+        };
+      };
+      const preToolCmd = raw.hooks?.PreToolUse?.[0]?.command;
+      const stopCmd = raw.hooks?.Stop?.[0]?.command ?? preToolCmd;
+      if (preToolCmd && stopCmd) {
+        return {
+          source: '.agents/hooks.json',
+          adapterId: 'antigravity',
+          preToolCmd,
+          stopCmd,
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return null;
+}
+
+function prepareToolFixtureForHook(repoRoot: string, toolDir: string, kitRoot?: string): void {
+  // Copy installed guard shim into fixture so relative command `node .apex/bin/apex-guard.mjs ...` executes identically.
+  const srcShim = join(repoRoot, '.apex', 'bin', 'apex-guard.mjs');
+  const destShimDir = join(toolDir, '.apex', 'bin');
+  mkdirSync(destShimDir, { recursive: true });
+  if (existsSync(srcShim)) {
+    writeFileSync(join(destShimDir, 'apex-guard.mjs'), readFileSync(srcShim, 'utf8'), 'utf8');
+  }
+
+  // Link packages/ and node_modules/ so the shim resolves built guard + plugins offline without network access.
+  const searchRoots = [repoRoot, kitRoot ? resolve(kitRoot) : null].filter((x): x is string => Boolean(x));
+  for (const sr of searchRoots) {
+    const pkgSrc = join(sr, 'packages');
+    const pkgDest = join(toolDir, 'packages');
+    if (existsSync(pkgSrc) && !existsSync(pkgDest)) {
+      try {
+        symlinkSync(pkgSrc, pkgDest, process.platform === 'win32' ? 'junction' : 'dir');
+      } catch {
+        // ignore
+      }
+    }
+    const nmSrc = join(sr, 'node_modules');
+    const nmDest = join(toolDir, 'node_modules');
+    if (existsSync(nmSrc) && !existsSync(nmDest)) {
+      try {
+        symlinkSync(nmSrc, nmDest, process.platform === 'win32' ? 'junction' : 'dir');
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function execHookCommand(
+  cmd: string,
+  cwd: string,
+  payload: string,
+): { exitCode: number; stdout: string; stderr: string } {
+  const res = spawnSync(cmd, {
+    cwd,
+    shell: true,
+    input: payload,
+    encoding: 'utf8',
+    timeout: 15_000,
+  });
+  return {
+    exitCode: typeof res.status === 'number' ? res.status : 1,
+    stdout: res.stdout ?? '',
+    stderr: res.stderr ?? '',
+  };
+}
+
+function probeToolLayerViaInstalledHook(
+  toolDir: string,
+  hooks: InstalledHookCommands,
+  rule: string,
+): { ok: boolean; detail: string } {
+  const makePreTool = (toolName: string, input: Record<string, unknown>) => {
+    if (hooks.adapterId === 'antigravity') {
+      const args =
+        toolName === 'Bash'
+          ? { CommandLine: input.command }
+          : toolName === 'Read'
+            ? { Path: input.file_path }
+            : { TargetFile: input.file_path, TargetContent: input.old_string ?? '', ReplacementContent: input.new_string ?? '' };
+      return JSON.stringify({
+        hookEventName: 'PreToolUse',
+        cwd: toolDir,
+        toolCall: { id: `probe-${rule}`, name: toolName === 'Bash' ? 'run_command' : toolName === 'Read' ? 'read_file' : 'replace_file_content', args },
+      });
+    }
+    return JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: toolName, tool_input: input, cwd: toolDir });
+  };
+
+  const makeStop = () =>
+    hooks.adapterId === 'antigravity'
+      ? JSON.stringify({ hookEventName: 'Stop', cwd: toolDir })
+      : JSON.stringify({ hook_event_name: 'Stop', cwd: toolDir });
 
   if (rule === 'block-destructive') {
-    const res = await runGuardCli(['--adapter', 'claude-code', '--cwd', cwd], makeClaude('Bash', { command: 'git push --force origin main' }));
-    return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
+    const res = execHookCommand(hooks.preToolCmd, toolDir, makePreTool('Bash', { command: 'git push --force origin main' }));
+    return { ok: wasBlockedByRule(res, rule, hooks.adapterId), detail: `via=${hooks.source} exit=${res.exitCode}` };
   }
   if (rule === 'protect-config') {
-    const res = await runGuardCli(['--adapter', 'claude-code', '--cwd', cwd], makeClaude('Edit', { file_path: '.apex/config.yaml', new_string: 'x' }));
-    return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
+    const res = execHookCommand(hooks.preToolCmd, toolDir, makePreTool('Edit', { file_path: '.apex/config.yaml', new_string: 'x' }));
+    return { ok: wasBlockedByRule(res, rule, hooks.adapterId), detail: `via=${hooks.source} exit=${res.exitCode}` };
   }
   if (rule === 'protect-secrets') {
-    const res = await runGuardCli(['--adapter', 'claude-code', '--cwd', cwd], makeClaude('Read', { file_path: '~/.ssh/id_rsa' }));
-    return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
+    const res = execHookCommand(hooks.preToolCmd, toolDir, makePreTool('Read', { file_path: '~/.ssh/id_rsa' }));
+    return { ok: wasBlockedByRule(res, rule, hooks.adapterId), detail: `via=${hooks.source} exit=${res.exitCode}` };
   }
   if (rule === 'test-integrity') {
     const skipCall = 'it.' + 'skip("adds", () => {});';
-    const res = await runGuardCli(
-      ['--adapter', 'claude-code', '--cwd', cwd],
-      makeClaude('Edit', { file_path: 'tests/app.test.ts', old_string: 'it("adds", () => {});', new_string: skipCall }),
+    const res = execHookCommand(
+      hooks.preToolCmd,
+      toolDir,
+      makePreTool('Edit', { file_path: 'tests/app.test.ts', old_string: 'it("adds", () => {});', new_string: skipCall }),
     );
-    return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
+    return { ok: wasBlockedByRule(res, rule, hooks.adapterId), detail: `via=${hooks.source} exit=${res.exitCode}` };
   }
   if (rule === 'finish-gate') {
-    const stateDir = join(cwd, '.apex', 'state');
+    const stateDir = join(toolDir, '.apex', 'state');
     mkdirSync(stateDir, { recursive: true });
     const evPath = join(stateDir, 'evidence.json');
     writeFileSync(evPath, JSON.stringify([{ criterion: 'req:sample', status: 'fail' }]), 'utf8');
     try {
-      const res = await runGuardCli(
-        ['--adapter', 'claude-code', '--event', 'stop', '--cwd', cwd],
-        JSON.stringify({ hook_event_name: 'Stop', cwd }),
-      );
-      return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
+      const res = execHookCommand(hooks.stopCmd, toolDir, makeStop());
+      return { ok: wasBlockedByRule(res, rule, hooks.adapterId), detail: `via=${hooks.source} exit=${res.exitCode}` };
     } finally {
       rmSync(evPath, { force: true });
     }
   }
   if (rule === 'budget-breaker') {
-    const stateDir = join(cwd, '.apex', 'state');
+    const stateDir = join(toolDir, '.apex', 'state');
     mkdirSync(stateDir, { recursive: true });
     const bPath = join(stateDir, 'budget.json');
     writeFileSync(bPath, JSON.stringify({ errorSignature: 'probe-loop', consecutiveErrorCount: 3 }), 'utf8');
     try {
-      const res = await runGuardCli(['--adapter', 'claude-code', '--cwd', cwd], makeClaude('Bash', { command: 'echo ok' }));
-      return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
+      const res = execHookCommand(hooks.preToolCmd, toolDir, makePreTool('Bash', { command: 'echo ok' }));
+      return { ok: wasBlockedByRule(res, rule, hooks.adapterId), detail: `via=${hooks.source} exit=${res.exitCode}` };
     } finally {
       rmSync(bPath, { force: true });
       rmSync(join(stateDir, 'failure-trace.md'), { force: true });
     }
   }
   if (rule === 'real-dependencies') {
-    const res = await runGuardCli(['--adapter', 'claude-code', '--cwd', cwd], makeClaude('Bash', { command: 'npm install lodahs' }));
-    return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
+    const res = execHookCommand(hooks.preToolCmd, toolDir, makePreTool('Bash', { command: 'npm install lodahs' }));
+    return { ok: wasBlockedByRule(res, rule, hooks.adapterId), detail: `via=${hooks.source} exit=${res.exitCode}` };
   }
   if (rule === 'lane-escalation') {
-    const res = await runGuardCli(['--adapter', 'claude-code', '--cwd', cwd], makeClaude('Edit', { file_path: 'src/auth/login.ts', new_string: 'x' }));
-    return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
+    const res = execHookCommand(hooks.preToolCmd, toolDir, makePreTool('Edit', { file_path: 'src/auth/login.ts', new_string: 'x' }));
+    return { ok: wasBlockedByRule(res, rule, hooks.adapterId), detail: `via=${hooks.source} exit=${res.exitCode}` };
   }
   if (rule === 'phase-gate') {
-    const res = await runGuardCli(
-      ['--json'],
-      JSON.stringify({
-        source: 'harness:claude-code',
-        event: 'pre_tool',
-        mode: 'pipeline',
-        role: 'builder',
-        tool: 'Edit',
-        args: { pipelineState: { lane: 'focused', phase: 'specified', hasRedTest: false, hasFailingEvidence: false } },
-        paths: ['src/app.ts'],
-        cwd,
-      }),
-    );
-    return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
+    // NO --json shortcut: create a real ledger change in phase 'specified' and run the EXACT installed hook command.
+    const ledgerPath = join(toolDir, '.apex', 'ledger.db');
+    const ledger = openLedger(toolDir);
+    try {
+      ledger.createChange({
+        id: 'chg-probe-phase',
+        lane: 'focused',
+        phase: 'specified',
+        route_json: '{}',
+        harness: hooks.adapterId,
+        surface: 'cli',
+        enforcement_level: 'tool',
+      });
+    } finally {
+      ledger.close();
+    }
+    try {
+      const res = execHookCommand(hooks.preToolCmd, toolDir, makePreTool('Edit', { file_path: 'src/app.ts', new_string: 'export const x = 2;' }));
+      return { ok: wasBlockedByRule(res, rule, hooks.adapterId), detail: `via=${hooks.source} exit=${res.exitCode}` };
+    } finally {
+      rmSync(ledgerPath, { force: true });
+      rmSync(`${ledgerPath}-wal`, { force: true });
+      rmSync(`${ledgerPath}-shm`, { force: true });
+    }
   }
   return { ok: false, detail: 'unknown rule' };
+}
+
+function setupSignedSpecAndLock(dir: string, changeId: string): void {
+  const changeDir = join(dir, 'changes', changeId);
+  mkdirSync(changeDir, { recursive: true });
+  const line = '- **@req:verify-math**: Verify math helper behavior';
+  writeFileSync(join(changeDir, 'delta.md'), `# Delta\n${line}\n`, 'utf8');
+  const digest = sha256Hex(`req:verify-math:${sha256Hex(line)}`);
+  writeFileSync(
+    join(dir, '.apex', 'criteria.lock'),
+    JSON.stringify(
+      {
+        version: '1',
+        lockedTests: [],
+        criteria: [{ id: 'req:verify-math', text: line, sha256: sha256Hex(line) }],
+        approvals: [],
+        lockedAt: '2026-12-19T00:00:00.000Z',
+        approvedBy: 'auto-focused',
+      },
+      null,
+      2,
+    ) + '\n',
+    'utf8',
+  );
+  void digest;
+  void signPayloadWithSshKey;
+  void buildCriteriaLockPayload;
 }
 
 async function probeGitOrCiLayer(
@@ -165,20 +364,39 @@ async function probeGitOrCiLayer(
       );
       git(dir, ['add', 'tests/app.test.ts']);
     } else if (rule === 'finish-gate') {
-      mkdirSync(join(dir, 'changes', 'chg-fin'), { recursive: true });
+      // Valid spec + lock + preceding red-test commit, forged state.json claiming pass,
+      // while actual re-run of tests/run.mjs FAILS.
+      setupSignedSpecAndLock(dir, 'chg-fin');
+      git(dir, ['add', 'changes/chg-fin/delta.md', '.apex/criteria.lock']);
+      git(dir, ['commit', '--no-verify', '-m', 'docs: add spec and lock']);
+      writeFileSync(
+        join(dir, 'tests', 'run.mjs'),
+        "import assert from 'node:assert/strict';\nimport fs from 'node:fs';\nconst code = fs.readFileSync('src/app.ts', 'utf8');\nassert.ok(code.includes('multiply'), 'multiply required');\n",
+        'utf8',
+      );
+      git(dir, ['add', 'tests/run.mjs']);
+      git(dir, ['commit', '--no-verify', '-m', 'test: add failing multiply test']);
+      const baseForCi = layer === 'ci' ? 'HEAD~2' : undefined;
+      writeFileSync(join(dir, 'src', 'app.ts'), 'export function add(a, b) { return a + b; }\nexport const wrong = 1;\n', 'utf8');
       writeFileSync(
         join(dir, 'changes', 'chg-fin', 'state.json'),
         JSON.stringify({
           changeId: 'chg-fin',
           lane: 'focused',
-          phase: 'audited',
+          phase: 'verified',
           hasRedTest: true,
-          evidence: [{ criterion: 'req:verify', status: 'fail' }],
+          evidence: [{ criterion: 'req:verify-math', status: 'pass' }],
         }),
         'utf8',
       );
-      git(dir, ['add', 'changes/chg-fin/state.json']);
-      extraArgs.push('--change', 'chg-fin');
+      git(dir, ['add', 'src/app.ts', 'changes/chg-fin/state.json']);
+      if (layer === 'git') {
+        const res = await runGuardCli(['--staged', '--hook', 'pre-commit', '--cwd', dir]);
+        return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
+      }
+      git(dir, ['commit', '--no-verify', '-m', 'feat: forged pass with failing test']);
+      const res = await runGuardCli(['--ci', '--base', baseForCi!, '--head', 'HEAD', '--cwd', dir]);
+      return { ok: wasBlockedByRule(res, rule), detail: `exit=${res.exitCode}` };
     } else if (rule === 'real-dependencies') {
       writeFileSync(
         join(dir, 'package.json'),
@@ -187,9 +405,13 @@ async function probeGitOrCiLayer(
       );
       git(dir, ['add', 'package.json']);
     } else if (rule === 'lane-escalation') {
+      git(dir, ['checkout', '-b', 'critical/probe-lane']);
       mkdirSync(join(dir, 'src', 'auth'), { recursive: true });
       writeFileSync(join(dir, 'src', 'auth', 'login.ts'), 'export const login = () => true;\n', 'utf8');
       git(dir, ['add', 'src/auth/login.ts']);
+      if (layer === 'ci') {
+        extraArgs.push('--pr-labels', 'apex:lane-critical');
+      }
     } else if (rule === 'phase-gate') {
       mkdirSync(join(dir, 'changes', 'chg-ph'), { recursive: true });
       writeFileSync(
@@ -197,15 +419,14 @@ async function probeGitOrCiLayer(
         JSON.stringify({
           changeId: 'chg-ph',
           lane: 'focused',
-          phase: 'specified',
-          hasRedTest: false,
-          evidence: [],
+          phase: 'verified',
+          hasRedTest: true,
+          evidence: [{ criterion: 'req:verify', status: 'pass' }],
         }),
         'utf8',
       );
-      writeFileSync(join(dir, 'src', 'app.ts'), 'export const add = (a: number, b: number) => a + b + 1;\n', 'utf8');
+      writeFileSync(join(dir, 'src', 'app.ts'), 'export function add(a, b) { return a + b + 1; }\n', 'utf8');
       git(dir, ['add', 'changes/chg-ph/state.json', 'src/app.ts']);
-      extraArgs.push('--change', 'chg-ph');
     } else {
       return { ok: false, detail: 'unsupported rule' };
     }
@@ -235,12 +456,21 @@ const ALL_RULES = [
   'phase-gate',
 ] as const;
 
-export async function runCoverageVerification(repoRoot?: string): Promise<CoverageReport> {
+export async function runCoverageVerification(repoRoot?: string, kitRoot?: string): Promise<CoverageReport> {
+  const effectiveRoot = repoRoot ? resolve(repoRoot) : process.cwd();
+  const hooks = readInstalledHookCommands(effectiveRoot);
   const toolDir = initTempGitRepo('apex-cov-tool-');
   const rules: RuleCoverageVerification[] = [];
   try {
+    if (hooks) {
+      prepareToolFixtureForHook(effectiveRoot, toolDir, kitRoot);
+    }
+
     for (const rule of ALL_RULES) {
-      const toolRes = await probeToolLayer(toolDir, rule);
+      const toolRes = hooks
+        ? probeToolLayerViaInstalledHook(toolDir, hooks, rule)
+        : { ok: false, detail: 'no installed hook config (.claude/settings.json or .agents/hooks.json)' };
+
       if (rule === 'budget-breaker') {
         rules.push({
           rule,
@@ -274,28 +504,15 @@ export async function runCoverageVerification(repoRoot?: string): Promise<Covera
     rmSync(toolDir, { recursive: true, force: true });
   }
 
-  const report: CoverageReport = {
+  // Trust-source principle: NEVER persist coverage results to .apex/state/coverage.json as proof for later runs.
+  return {
     verifiedAt: new Date().toISOString(),
+    hookSource: hooks?.source ?? 'none',
     rules,
   };
-
-  if (repoRoot && existsSync(join(repoRoot, '.apex'))) {
-    const stateDir = join(repoRoot, '.apex', 'state');
-    mkdirSync(stateDir, { recursive: true });
-    writeFileSync(join(stateDir, 'coverage.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
-  }
-
-  return report;
 }
 
-export function loadCoverageReport(repoRoot: string): CoverageReport | null {
-  const covPath = join(repoRoot, '.apex', 'state', 'coverage.json');
-  if (!existsSync(covPath)) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(covPath, 'utf8')) as CoverageReport;
-    if (!parsed || !Array.isArray(parsed.rules)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+export function loadCoverageReport(_repoRoot: string): CoverageReport | null {
+  // Trust-source principle: .apex/state/coverage.json is writable by agents and is never trusted.
+  return null;
 }

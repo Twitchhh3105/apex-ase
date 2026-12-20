@@ -2,72 +2,85 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { canPreCommitApproveConfig, verifyRangeProtectedSignatures } from './approvers.js';
-import type { GuardDecision, GuardEvent, GuardEventType, LaneId, PhaseId } from './contracts.js';
+import type { GuardDecision, GuardEvent, GuardEventType, LaneId } from './contracts.js';
 import { evaluateGuardEventAsync } from './engine.js';
 import { openLedger } from './ledger.js';
 import { discoverAdapterById, discoverPlugins } from './plugin-loader.js';
 import { isProtectedPath } from './rules/protect-config.js';
+import { verifyPipelineDisciplineOnGitOrCi } from './trust-verify.js';
 
-interface CommittedChangeState {
-  changeId: string;
-  lane: LaneId;
-  phase: PhaseId;
-  hasRedTest?: boolean;
-  evidence?: Array<{ criterion?: string; status?: string }>;
-  blocked?: boolean;
-  blockedReason?: string;
+const LANE_ORDER: Record<LaneId, number> = { tiny: 0, focused: 1, broad: 2, critical: 3 };
+const VALID_LANES = new Set<LaneId>(['tiny', 'focused', 'broad', 'critical']);
+
+function maxLane(a: LaneId | null, b: LaneId | null): LaneId | null {
+  if (!a) return b;
+  if (!b) return a;
+  return LANE_ORDER[a] >= LANE_ORDER[b] ? a : b;
 }
 
-function loadCommittedChangeState(cwd: string, changeId?: string): CommittedChangeState | null {
+function parseLaneFromLabels(rawLabels: string[] | undefined): LaneId | null {
+  if (!rawLabels || rawLabels.length === 0) return null;
+  let best: LaneId | null = null;
+  for (const label of rawLabels) {
+    const m = /^apex:lane-(tiny|focused|broad|critical)$/i.exec(label.trim());
+    if (m) best = maxLane(best, m[1].toLowerCase() as LaneId);
+  }
+  return best;
+}
+
+function parseLaneFromBranch(branch: string | null): LaneId | null {
+  if (!branch) return null;
+  const m = /^(?:apex\/)?(tiny|focused|broad|critical)\//i.exec(branch.trim());
+  return m ? (m[1].toLowerCase() as LaneId) : null;
+}
+
+function readChangeHintMeta(cwd: string, changeId?: string): { changeId?: string; lane: LaneId | null } {
   const changesDir = join(cwd, 'changes');
-  if (!existsSync(changesDir)) return null;
-  try {
-    if (changeId) {
-      const p = join(changesDir, changeId, 'state.json');
-      if (existsSync(p)) {
-        return JSON.parse(readFileSync(p, 'utf8')) as CommittedChangeState;
-      }
-    }
-    const entries = readdirSync(changesDir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('_'));
-    let fallback: CommittedChangeState | null = null;
-    for (const entry of entries) {
-      const p = join(changesDir, entry.name, 'state.json');
-      if (!existsSync(p)) continue;
-      const parsed = JSON.parse(readFileSync(p, 'utf8')) as CommittedChangeState;
-      if (parsed?.changeId && parsed?.lane && parsed?.phase && parsed.phase !== 'landed') {
-        fallback = parsed;
-      }
-    }
-    return fallback;
-  } catch {
-    return null;
-  }
-}
-
-function loadLedgerChangeState(cwd: string, changeId?: string): CommittedChangeState | null {
-  const dbPath = join(cwd, '.apex', 'ledger.db');
-  if (!existsSync(dbPath)) return null;
-  try {
-    const ledger = openLedger(cwd);
+  if (existsSync(changesDir)) {
     try {
-      const target = changeId
-        ? ledger.getChange(changeId)
-        : ledger.listChanges().filter((c) => c.phase !== 'landed').pop();
-      if (!target) return null;
-      const evRows = ledger.listEvidenceForChange(target.id);
-      return {
-        changeId: target.id,
-        lane: target.lane,
-        phase: target.phase,
-        hasRedTest: ledger.hasRedTestEvidence(target.id),
-        evidence: evRows.map((r) => ({ criterion: r.criterion, status: r.status })),
-      };
-    } finally {
-      ledger.close();
+      if (changeId) {
+        const p = join(changesDir, changeId, 'state.json');
+        if (existsSync(p)) {
+          const parsed = JSON.parse(readFileSync(p, 'utf8')) as { changeId?: string; lane?: string };
+          const lane = parsed.lane && VALID_LANES.has(parsed.lane as LaneId) ? (parsed.lane as LaneId) : null;
+          return { changeId: parsed.changeId ?? changeId, lane };
+        }
+      }
+      const entries = readdirSync(changesDir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('_'));
+      let fallback: { changeId?: string; lane: LaneId | null } = { lane: null };
+      for (const entry of entries) {
+        const p = join(changesDir, entry.name, 'state.json');
+        if (!existsSync(p)) continue;
+        const parsed = JSON.parse(readFileSync(p, 'utf8')) as { changeId?: string; lane?: string; phase?: string };
+        if (parsed?.phase !== 'landed') {
+          const lane = parsed?.lane && VALID_LANES.has(parsed.lane as LaneId) ? (parsed.lane as LaneId) : null;
+          fallback = { changeId: parsed?.changeId ?? entry.name, lane: maxLane(fallback.lane, lane) };
+        }
+      }
+      if (fallback.changeId) return fallback;
+    } catch {
+      // ignore malformed hint file; independent checks still enforce discipline
     }
-  } catch {
-    return null;
   }
+
+  const dbPath = join(cwd, '.apex', 'ledger.db');
+  if (existsSync(dbPath)) {
+    try {
+      const ledger = openLedger(cwd);
+      try {
+        const target = changeId
+          ? ledger.getChange(changeId)
+          : ledger.listChanges().filter((c) => c.phase !== 'landed').pop();
+        if (target) return { changeId: target.id, lane: target.lane };
+      } finally {
+        ledger.close();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return { changeId, lane: null };
 }
 
 function getCurrentBranch(cwd: string): string | null {
@@ -339,35 +352,25 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
       const branch = getCurrentBranch(cwd);
       if (branch) evArgs.branch = branch;
 
-      // Resolve active pipeline state from committed snapshot or local ledger rather than hardcoding standalone.
-      const stateSnapshot =
-        loadCommittedChangeState(cwd, changeFlag) ??
-        (mode === 'staged' ? loadLedgerChangeState(cwd, changeFlag) : null);
+      const approversRef = mode === 'ci' ? (baseRef || 'HEAD~1') : 'HEAD';
+      evArgs.approversRef = approversRef;
 
-      if (stateSnapshot) {
-        const evidenceItems = stateSnapshot.evidence ?? [];
-        const hasPass = evidenceItems.some((e) => e.status === 'pass');
-        const hasFail = evidenceItems.some((e) => e.status === 'fail');
-        evArgs.pipelineState = {
-          lane: stateSnapshot.lane,
-          phase: stateSnapshot.phase,
-          hasRedTest: Boolean(stateSnapshot.hasRedTest),
-          hasFailingEvidence: hasFail && !hasPass,
-        };
-        if (evidenceItems.length > 0) evArgs.evidence = evidenceItems;
-        if (stateSnapshot.blocked) {
-          evArgs.blocked = true;
-          evArgs.blocked_reason = stateSnapshot.blockedReason ?? 'Blocked state recorded in change snapshot.';
-        }
-      }
+      // Trust-source principle: branch names, PR labels, and changes/*/state.json are ONLY hints
+      // that can raise verification requirements; they are never trusted to allow or skip checks.
+      const changeMeta = readChangeHintMeta(cwd, changeFlag);
+      const laneHint = maxLane(
+        maxLane(laneFlag ?? null, parseLaneFromLabels(prLabels)),
+        maxLane(parseLaneFromBranch(branch), changeMeta.lane),
+      );
+      const effectiveChangeHint = changeFlag ?? changeMeta.changeId;
 
       const ev: GuardEvent = {
         source: mode === 'staged' ? `git:${hookKind}` : 'ci',
         event: mode === 'staged' ? hookKind : 'pre_push',
-        mode: stateSnapshot ? 'pipeline' : 'standalone',
+        mode: 'standalone',
         role: 'builder',
-        lane: laneFlag ?? stateSnapshot?.lane,
-        change: changeFlag ?? stateSnapshot?.changeId,
+        lane: laneHint ?? undefined,
+        change: effectiveChangeHint,
         tool: mode === 'staged' ? 'git_hook' : 'ci_check',
         args: evArgs,
         paths: files,
@@ -375,7 +378,21 @@ export async function runGuardCli(argv: string[], stdinOverride?: string): Promi
         cwd,
       };
       const { stacks } = await discoverPlugins(cwd);
-      const decision = await evaluateGuardEventAsync(ev, { checkTestIntegrity: true, stacks });
+      let decision = await evaluateGuardEventAsync(ev, { checkTestIntegrity: true, stacks });
+      if (decision.action === 'allow') {
+        const trustDecision = verifyPipelineDisciplineOnGitOrCi({
+          cwd,
+          mode,
+          files,
+          baseRef,
+          headRef,
+          laneHint,
+          changeHint: effectiveChangeHint,
+          approversRef,
+          stacks,
+        });
+        if (trustDecision) decision = trustDecision;
+      }
       if (decision.action === 'block') {
         const extra = approverDenyReason ? ` (${approverDenyReason})` : '';
         return {

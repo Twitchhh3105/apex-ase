@@ -53,13 +53,13 @@ Usage:
   apex clarify "<request>" [--change <id>] [--answer <text>] [--decision-title <text>] [--decision-summary <text>]
   apex survey [paths...] [--change <id>] [--out <file>] [--verify <survey-file>]
   apex spec "<request>" [--change <id>] [--lane tiny|focused|broad|critical]
-  apex lock <spec-path> [--change <id>] [--lane tiny|focused|broad|critical] [--approved-by <name>] [--signature <sig>]
+  apex lock <spec-path> [--change <id>] [--lane tiny|focused|broad|critical] [--paths <glob,glob>] [--approved-by <name>] [--signature <sig>]
   apex slice <spec-path> [--change <id>] [--files <a,b>]
   apex build [--change <id>] [--task <id>] [--record-red <cmd>]
   apex audit [--change <id>] [--diff <file>] [--criteria <file>] [--log <file>] [--cross-family] [--require-cross-family] [--builder-harness <id>] [--out <file>]
   apex checkpoint [--change <id>] [--summary <text>] [--out <file>]
   apex verify [--fast] [--change <id>]
-  apex spec-lint | apex drift-check [--base <ref>] [--head <ref>] [--lane <id>] | apex spec-coverage | apex deps-exist [--base <ref>] [--head <ref>] [--all] | apex gates --lane <broad|critical> [--dry-run]
+  apex spec-lint | apex drift-check [--base <ref>] [--head <ref>] [--lane <id>] | apex spec-coverage | apex deps-exist [--base <ref>] [--head <ref>] [--all] | apex gates --lane <broad|critical> [--strict|--no-strict] [--dry-run]
   apex ledger render [--out <file>] | apex ledger status
   apex modules [enable <name> [--experimental] [--evidence <file>] | disable <name> [--approved-by <n> --signature <s>]]`);
 }
@@ -80,6 +80,7 @@ function formatDoctor(report: DoctorReport): string {
   }
 
   lines.push('\nCoverage Matrix (Rule x Enforcement Layer):');
+  lines.push(`  Note: ${report.coverageNote}`);
   lines.push('  Rule              | tool | git | ci');
   for (const row of report.coverageMatrix) {
     lines.push(`  ${row.rule.padEnd(17)} | ${row.tool} | ${row.git} | ${row.ci}`);
@@ -139,6 +140,7 @@ const VALUE_FLAGS = new Set([
   '--harness',
   '--stack',
   '--files',
+  '--paths',
   '--lane',
   '--reason',
   '--until',
@@ -358,11 +360,13 @@ export async function runCli(argv: string[]): Promise<number> {
       return 1;
     }
     try {
+      const pathsArg = parseFlagValue(rest, '--paths');
       const res = lockCriteria(repoRoot, target, {
         changeId: parseFlagValue(rest, '--change'),
         lane: parseFlagValue(rest, '--lane') as LaneId | undefined,
         approvedBy: parseFlagValue(rest, '--approved-by'),
         signature: parseFlagValue(rest, '--signature'),
+        paths: pathsArg ? pathsArg.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
       });
       console.log(jsonOut ? JSON.stringify(res, null, 2) : `Locked ${res.lockedCount} criteria into ${res.lockFile}`);
       return 0;
@@ -483,8 +487,10 @@ export async function runCli(argv: string[]): Promise<number> {
 
   if (cmd === 'gates') {
     const lane = (parseFlagValue(rest, '--lane') as LaneId | undefined) ?? 'broad';
+    const strict = rest.includes('--strict') ? true : rest.includes('--no-strict') ? false : undefined;
     const res = await runStackGates(repoRoot, {
       lane,
+      strict,
       dryRun: rest.includes('--dry-run'),
     });
     console.log(JSON.stringify(res, null, 2));

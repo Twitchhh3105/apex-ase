@@ -3,8 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import type {
-  ApexManifest,
+import {
+  resolveAdapterPipelineContext,
+  type ApexManifest,
   FileChange,
   GuardDecision,
   GuardEvent,
@@ -237,12 +238,15 @@ export function createClaudeCodeAdapter(deps: {
 
       const resolvedCwd = typeof p.cwd === 'string' && p.cwd.trim() ? p.cwd : cwd ?? process.cwd();
       const event = mapHookEventName(p.hook_event_name, eventHint);
+      const pipelineCtx = resolveAdapterPipelineContext(resolvedCwd);
 
       return {
         source: 'harness:claude-code',
         event,
-        mode: 'standalone',
+        mode: pipelineCtx.mode,
         role: event === 'subagent_stop' ? 'builder' : 'builder',
+        lane: pipelineCtx.lane,
+        change: pipelineCtx.change,
         tool: typeof p.tool_name === 'string' ? p.tool_name : '',
         args: toolInput,
         paths,

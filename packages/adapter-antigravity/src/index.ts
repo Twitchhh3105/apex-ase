@@ -3,8 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type {
-  ApexManifest,
+import {
+  resolveAdapterPipelineContext,
+  type ApexManifest,
   FileChange,
   GuardDecision,
   GuardEvent,
@@ -268,12 +269,15 @@ export function createAntigravityAdapter(deps: {
           : undefined;
       const resolvedCwd =
         typeof p.cwd === 'string' && p.cwd.trim() ? p.cwd : workspaceFallback ?? cwd ?? process.cwd();
+      const pipelineCtx = resolveAdapterPipelineContext(resolvedCwd);
 
       return {
         source: 'harness:antigravity',
         event: mapHookEventName(p.hookEventName, eventHint),
-        mode: 'standalone',
+        mode: pipelineCtx.mode,
         role: 'builder',
+        lane: pipelineCtx.lane,
+        change: pipelineCtx.change,
         tool: typeof toolCall.name === 'string' ? toolCall.name : '',
         args: toolArgs,
         paths,

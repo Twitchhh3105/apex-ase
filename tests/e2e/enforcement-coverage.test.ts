@@ -48,22 +48,24 @@ describe('empirical enforcement coverage and cryptographic lock verification', (
       runProbe: false,
     });
 
-    // Before running coverage probes, doctor MUST report 'unverified' (never 'active' or 'configured').
+    // Before running coverage probes, doctor MUST report 'unverified (run --probe)' (never 'active' or 'configured').
     const beforeProbe = await runDoctor(repo, { probe: false, kitRoot });
+    expect(beforeProbe.probedInThisRun).toBe(false);
     for (const row of beforeProbe.coverageMatrix) {
       if (row.rule === 'budget-breaker') {
         expect(row.git).toBe('tool-only (see ADR)');
         expect(row.ci).toBe('tool-only (see ADR)');
-        expect(row.tool).toBe('unverified');
+        expect(row.tool).toBe('unverified (run --probe)');
       } else {
-        expect(row.tool).toBe('unverified');
-        expect(row.git).toBe('unverified');
-        expect(row.ci).toBe('unverified');
+        expect(row.tool).toBe('unverified (run --probe)');
+        expect(row.git).toBe('unverified (run --probe)');
+        expect(row.ci).toBe('unverified (run --probe)');
       }
     }
 
-    // Run real deliberate violation probes through each layer's execution path.
-    const report = await runCoverageVerification(repo);
+    // Run real deliberate violation probes through each layer's execution path (no --json shortcuts).
+    const report = await runCoverageVerification(repo, kitRoot);
+    expect(report.hookSource).toBe('.claude/settings.json');
     expect(report.rules.length).toBe(9);
     for (const entry of report.rules) {
       expect(entry.tool, `tool layer failed for ${entry.rule}: ${entry.evidence.tool}`).toBe('verified');
@@ -76,14 +78,17 @@ describe('empirical enforcement coverage and cryptographic lock verification', (
       }
     }
 
-    const afterProbe = await runDoctor(repo, { probe: false, kitRoot });
-    for (const row of afterProbe.coverageMatrix) {
+    // Without --probe, doctor still refuses to trust any cached state file.
+    const withoutProbe = await runDoctor(repo, { probe: false, kitRoot });
+    expect(withoutProbe.probedInThisRun).toBe(false);
+    for (const row of withoutProbe.coverageMatrix) {
+      expect(row.tool).toBe('unverified (run --probe)');
       if (row.rule === 'budget-breaker') {
         expect(row.git).toBe('tool-only (see ADR)');
         expect(row.ci).toBe('tool-only (see ADR)');
       } else {
-        expect(row.git).toBe('verified');
-        expect(row.ci).toBe('verified');
+        expect(row.git).toBe('unverified (run --probe)');
+        expect(row.ci).toBe('unverified (run --probe)');
       }
       expect(row.git).not.toBe('planned');
       expect(row.ci).not.toBe('planned');
@@ -132,7 +137,7 @@ describe('empirical enforcement coverage and cryptographic lock verification', (
     expect(ciFocused.exitCode).toBe(2);
     expect(ciFocused.stderr).toContain('lane-escalation');
 
-    // CI with critical PR label is ALLOWED
+    // CI with critical PR label alone (without a signed .apex/criteria.lock covering the path) MUST STILL BE BLOCKED
     const ciCritical = await runGuardCli([
       '--ci',
       '--base',
@@ -144,7 +149,8 @@ describe('empirical enforcement coverage and cryptographic lock verification', (
       '--cwd',
       repo,
     ]);
-    expect(ciCritical.exitCode).toBe(0);
+    expect(ciCritical.exitCode).toBe(2);
+    expect(ciCritical.stderr).toContain('lane-escalation');
   });
 
   it('requires real cryptographic SSH signatures in lockCriteria for broad and critical lanes', () => {

@@ -283,6 +283,8 @@ AGENTS.md  CLAUDE.md  .agents/…  .claude/…  skills-lock.json
 | `phase-gate` | Cổng pha | Chỉ áp ở chế độ pipeline: chặn mọi thao tác không hợp lệ với pha hiện tại |
  
 **Đóng khi lỗi:** mọi exception, timeout hay input không parse được đều trả về block, kèm lý do đọc được. Mục tiêu p95 < 150 ms ở tầng Công cụ.
+
+**Nguyên tắc nguồn tin cậy:** Ở tầng Git và tầng CI, guard chỉ được tin ba loại nguồn: (1) dữ liệu có chữ ký mật mã của người trong .apex/approvers; (2) file thuộc vùng bảo vệ, chỉ thay đổi qua commit có chữ ký hợp lệ; (3) kết quả guard tự tính lại (chạy lại test, dựng lại lịch sử commit, quét lại diff). Tên nhánh, label PR, changes/*/state.json, .apex/state/* và mọi file agent ghi được chỉ là gợi ý để báo sớm, không bao giờ là căn cứ để cho qua.
  
 ### Danh mục skill
  

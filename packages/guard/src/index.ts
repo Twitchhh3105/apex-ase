@@ -19,6 +19,14 @@ export {
 export { checkLaneEscalation } from './rules/lane-escalation.js';
 export { checkPhaseGate } from './rules/phase-gate.js';
 export {
+  isNonProdFilePath,
+  isTestFilePath,
+  runTestsInTempWorktree,
+  verifyPipelineDisciplineOnGitOrCi,
+  type TempTestRunResult,
+} from './trust-verify.js';
+export { resolveAdapterPipelineContext, type AdapterPipelineContext } from './mode-resolver.js';
+export {
   detectPromptInjection,
   sanitizeUntrustedLog,
   type InjectionDetection,
@@ -32,6 +40,9 @@ export {
   verifyRangeProtectedSignatures,
   signPayloadWithSshKey,
   verifyDetachedPayloadSignature,
+  buildCriteriaLockPayload,
+  verifyCriteriaLockApprovals,
   type ParsedApprovers,
   type ApprovalCheckResult,
+  type CriteriaLockApproval,
 } from './approvers.js';

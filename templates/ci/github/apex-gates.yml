@@ -43,10 +43,18 @@ jobs:
           fi
       - name: Descriptive terminology check
         run: npx --no-install apex-dev style-check --all
-      - name: Lane label protection reminder
-        if: github.event_name == 'pull_request' && github.event.action == 'labeled'
+      - name: Re-run APEX Guard on pull request label changes
+        if: github.event_name == 'pull_request'
+        env:
+          APEX_PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
-          echo "Verify label changes matching apex:lane-* are performed by repository maintainers."
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            node .apex/bin/apex-guard.mjs --ci --head "$HEAD_SHA"
+          else
+            node .apex/bin/apex-guard.mjs --ci --base "$BASE_SHA" --head "$HEAD_SHA"
+          fi
 
   sast-semgrep:
     runs-on: ubuntu-latest
@@ -76,3 +84,19 @@ jobs:
       - name: Nightly property-based test schedule
         if: github.event_name == 'schedule'
         run: npx --no-install apex gates --lane broad
+
+  coverage-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Prepare dependencies
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: __APEX_CI_SETUP__
+      - name: Run official enforcement coverage probe
+        run: npx --no-install apex doctor --probe

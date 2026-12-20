@@ -2,6 +2,7 @@ stages:
   - guard
   - spec-gates
   - stack-gates
+  - coverage-probe
   - sast
 
 apex_guard_ci:
@@ -10,6 +11,7 @@ apex_guard_ci:
   variables:
     GIT_DEPTH: "0"
     COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    APEX_PR_LABELS: "$CI_MERGE_REQUEST_LABELS"
   script:
     - __APEX_CI_SETUP__
     - |
@@ -50,6 +52,16 @@ apex_stack_gates:
   script:
     - __APEX_CI_SETUP__
     - npx --no-install apex gates --lane broad
+
+apex_coverage_probe:
+  stage: coverage-probe
+  image: node:24-slim
+  variables:
+    GIT_DEPTH: "0"
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  script:
+    - __APEX_CI_SETUP__
+    - npx --no-install apex doctor --probe
 
 apex_sast_semgrep:
   stage: sast

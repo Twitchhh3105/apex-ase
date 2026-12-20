@@ -42,6 +42,7 @@ export interface StackGatesResult {
   executed: Array<{ label: string; command: string; exitCode: number }>;
   skipped: Array<{ label: string; command: string; reason: string }>;
   planned: Array<{ label: string; command: string }>;
+  warnings: string[];
 }
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage', '.venv', '__pycache__']);
@@ -439,6 +440,8 @@ export async function runStackGates(
 
   const executed: Array<{ label: string; command: string; exitCode: number }> = [];
   const skipped: Array<{ label: string; command: string; reason: string }> = [];
+  const warnings: string[] = [];
+  const strict = opts.strict ?? opts.lane === 'critical';
   let ok = true;
 
   if (!opts.dryRun) {
@@ -449,7 +452,12 @@ export async function runStackGates(
       if (!opts.execFn && !isGateToolAvailable(item.command, absRoot)) {
         const reason = `Optional gate tool not installed or configured locally for '${item.label}'.`;
         skipped.push({ ...item, reason });
-        if (opts.strict) ok = false;
+        const warnMsg = strict
+          ? `[apex-gates:strict] Missing required gate tool for lane '${opts.lane}': ${item.label} (${item.command}).`
+          : `[apex-gates:warn] Skipping optional gate tool for lane '${opts.lane}': ${item.label} (${item.command}).`;
+        warnings.push(warnMsg);
+        console.warn(warnMsg);
+        if (strict) ok = false;
         continue;
       }
       const code = execFn(item.command, absRoot);
@@ -458,5 +466,5 @@ export async function runStackGates(
     }
   }
 
-  return { ok, lane: opts.lane, executed, skipped, planned };
+  return { ok, lane: opts.lane, executed, skipped, planned, warnings };
 }

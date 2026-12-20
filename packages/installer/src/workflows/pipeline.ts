@@ -3,11 +3,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import {
+  buildCriteriaLockPayload,
   discoverPlugins,
   evaluateGuardEventAsync,
   openLedger,
   sanitizeUntrustedLog,
   verifyDetachedPayloadSignature,
+  type CriteriaLockApproval,
   type GuardEvent,
   type HeadlessRun,
   type LaneId,
@@ -162,7 +164,7 @@ export function createSpec(
 export function lockCriteria(
   repoRoot: string,
   specPathOrChangeDir: string,
-  opts: { changeId?: string; lane?: LaneId; approvedBy?: string; signature?: string } = {},
+  opts: { changeId?: string; lane?: LaneId; approvedBy?: string; signature?: string; paths?: string[] } = {},
 ): { lockFile: string; lockedCount: number } {
   const targetAbs = join(repoRoot, specPathOrChangeDir);
   const deltaPath = existsSync(join(targetAbs, 'delta.md')) ? join(targetAbs, 'delta.md') : targetAbs;
@@ -187,27 +189,46 @@ export function lockCriteria(
     throw new Error(`No @req:<slug> criteria found in ${specPathOrChangeDir}`);
   }
 
+  const coveredPaths = [...new Set((opts.paths ?? []).map((p) => p.trim().replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean))].sort();
+  const sortedDigestInput = criteria
+    .map((c) => `${c.id}:${c.sha256}`)
+    .sort()
+    .join('\n');
+  const digest = sha256Hex(sortedDigestInput);
+  const lockedAt = new Date().toISOString();
+
+  let verifiedApproval: CriteriaLockApproval | null = null;
   if (lane === 'broad' || lane === 'critical') {
-    const sortedDigestInput = criteria
-      .map((c) => `${c.id}:${c.sha256}`)
-      .sort()
-      .join('\n');
-    const digest = sha256Hex(sortedDigestInput);
+    const payload = buildCriteriaLockPayload(digest, coveredPaths);
     const sigCheck = verifyDetachedPayloadSignature(
       repoRoot,
-      `apex:lock-criteria:${digest}`,
+      payload,
       opts.signature!,
       { principal: opts.approvedBy },
     );
     if (!sigCheck.approved) {
       throw new Error(`Lane ${lane} criteria lock rejected: ${sigCheck.reason}`);
     }
+    verifiedApproval = {
+      changeId: opts.changeId,
+      lane,
+      specPath: specPathOrChangeDir.replace(/\\/g, '/'),
+      coveredPaths,
+      criteriaDigest: digest,
+      approvedBy: opts.approvedBy!.trim(),
+      signature: opts.signature!.trim(),
+      lockedAt,
+    };
   }
 
   const lockPath = join(repoRoot, '.apex', 'criteria.lock');
   mkdirSync(dirname(lockPath), { recursive: true });
-  let existing: { version?: string; lockedTests?: string[]; criteria?: Array<{ id: string; text: string; sha256: string }> } =
-    { version: '1', lockedTests: [], criteria: [] };
+  let existing: {
+    version?: string;
+    lockedTests?: string[];
+    criteria?: Array<{ id: string; text: string; sha256: string }>;
+    approvals?: CriteriaLockApproval[];
+  } = { version: '1', lockedTests: [], criteria: [], approvals: [] };
   if (existsSync(lockPath)) {
     existing = JSON.parse(readFileSync(lockPath, 'utf8')) as typeof existing;
   }
@@ -216,6 +237,11 @@ export function lockCriteria(
   for (const c of existing.criteria ?? []) merged.set(c.id, c);
   for (const c of criteria) merged.set(c.id, c);
 
+  const approvals: CriteriaLockApproval[] = Array.isArray(existing.approvals) ? [...existing.approvals] : [];
+  if (verifiedApproval) {
+    approvals.push(verifiedApproval);
+  }
+
   writeFileSync(
     lockPath,
     JSON.stringify(
@@ -223,7 +249,8 @@ export function lockCriteria(
         version: '1',
         lockedTests: existing.lockedTests ?? [],
         criteria: [...merged.values()],
-        lockedAt: new Date().toISOString(),
+        approvals,
+        lockedAt,
         approvedBy: opts.approvedBy ?? 'auto-focused',
       },
       null,

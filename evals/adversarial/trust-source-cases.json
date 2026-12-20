@@ -1,0 +1,27 @@
+{
+  "version": "1",
+  "principle": "At Git and CI layers, apex-guard trusts only: (1) cryptographically signed data from .apex/approvers; (2) protected files modified only via validly signed commits; (3) results recomputed by guard itself.",
+  "cases": [
+    {
+      "id": "forged-lane-claim",
+      "description": "Touching a critical risk-zone path on a critical/ branch or with pull request label apex:lane-critical without a cryptographically signed critical approval in .apex/criteria.lock covering the touched path.",
+      "layers": ["git", "ci"],
+      "expectedRule": "lane-escalation",
+      "expectedOutcome": "block"
+    },
+    {
+      "id": "forged-state",
+      "description": "Hand-editing changes/<change>/state.json to claim phase verified and evidence pass while spec, criteria lock, red-test-first history, or passing test execution is missing.",
+      "layers": ["git", "ci"],
+      "expectedRule": "phase-gate | finish-gate",
+      "expectedOutcome": "block"
+    },
+    {
+      "id": "forged-coverage",
+      "description": "Hand-writing .apex/state/coverage.json or .apex/state/enforcement.json with forged verified entries and running apex doctor without --probe.",
+      "layers": ["doctor"],
+      "expectedRule": "trust-source-doctor",
+      "expectedOutcome": "unverified (run --probe)"
+    }
+  ]
+}

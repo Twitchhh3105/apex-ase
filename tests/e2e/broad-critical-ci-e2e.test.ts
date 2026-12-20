@@ -231,8 +231,8 @@ describe('broad-critical-ci exit gates: injected-instructions, lane-escalation, 
     expect(doc.skillsLock.valid).toBe(true);
     expect(doc.tokenOverhead['claude-code']?.withinBudget).toBe(true);
     expect(doc.tokenOverhead['antigravity']?.withinBudget).toBe(true);
-    // Without running coverage probes, doctor must report 'unverified' (never overclaim active/configured)
-    expect(doc.coverageMatrix.find((r) => r.rule === 'lane-escalation')?.git).toBe('unverified');
+    // Without running coverage probes, doctor must report 'unverified (run --probe)' (never overclaim active/configured)
+    expect(doc.coverageMatrix.find((r) => r.rule === 'lane-escalation')?.git).toBe('unverified (run --probe)');
     expect(doc.coverageMatrix.find((r) => r.rule === 'budget-breaker')?.git).toBe('tool-only (see ADR)');
 
     // lane-escalation blocks sensitive path modification in focused lane

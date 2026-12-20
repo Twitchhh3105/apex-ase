@@ -3,12 +3,14 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { discoverPlugins, type ProbeResult } from '@apex-ase/guard';
-import { loadCoverageReport, runCoverageVerification } from './coverage-probe.js';
+import { runCoverageVerification } from './coverage-probe.js';
 import { sha256Hex } from './vet.js';
 
 export interface DoctorReport {
   ok: boolean;
   repoRoot: string;
+  probedInThisRun: boolean;
+  coverageNote: string;
   gitLayer: {
     active: boolean;
     hooksPath: string | null;
@@ -121,7 +123,8 @@ export async function runDoctor(
   if (existsSync(join(repoRoot, '.claude', 'settings.json'))) installedHarnesses.push('claude-code');
   if (existsSync(join(repoRoot, '.agents', 'hooks.json'))) installedHarnesses.push('antigravity');
 
-  if (opts.probe) {
+  const probedInThisRun = Boolean(opts.probe);
+  if (probedInThisRun) {
     for (const adapter of adapters) {
       if (!installedHarnesses.includes(adapter.id)) continue;
       for (const surface of adapter.surfaces()) {
@@ -138,21 +141,16 @@ export async function runDoctor(
         'utf8',
       );
     }
-  } else {
-    const enfPath = join(repoRoot, '.apex', 'state', 'enforcement.json');
-    if (existsSync(enfPath)) {
-      try {
-        const prev = JSON.parse(readFileSync(enfPath, 'utf8')) as { probes?: ProbeResult[] };
-        if (Array.isArray(prev.probes)) probes.push(...prev.probes);
-      } catch {
-        // ignore
-      }
-    }
   }
 
-  const coverageReport = opts.probe
-    ? await runCoverageVerification(repoRoot)
-    : loadCoverageReport(repoRoot);
+  // Trust-source principle: NEVER read .apex/state/coverage.json or .apex/state/enforcement.json as proof.
+  // Live probes run only when --probe is requested; otherwise report clearly that verification did not run.
+  const coverageReport = probedInThisRun
+    ? await runCoverageVerification(repoRoot, opts.kitRoot ?? repoRoot)
+    : null;
+  const coverageNote = probedInThisRun
+    ? `Live coverage probes executed via ${coverageReport?.hookSource ?? 'none'} at ${coverageReport?.verifiedAt ?? new Date().toISOString()}.`
+    : 'Coverage not verified in this run; run "apex doctor --probe" (or inspect the official CI coverage-probe job log).';
 
   const verifiedToolSurfaces = probes.filter((p) => p.liveEnforcement === 'verified');
   const surfaceSummary =
@@ -170,8 +168,15 @@ export async function runDoctor(
     }
   }
 
-  // Never infer 'active' or 'configured' from config existence alone; rely on empirical probe results.
   const coverageMatrix = ALL_GUARD_RULES.map((rule) => {
+    if (!probedInThisRun) {
+      return {
+        rule,
+        tool: 'unverified (run --probe)',
+        git: TOOL_ONLY_RULES.has(rule) ? 'tool-only (see ADR)' : 'unverified (run --probe)',
+        ci: TOOL_ONLY_RULES.has(rule) ? 'tool-only (see ADR)' : 'unverified (run --probe)',
+      };
+    }
     const entry = coverageReport?.rules.find((r) => r.rule === rule);
     const toolCell =
       !entry || entry.tool !== 'verified'
@@ -286,6 +291,8 @@ export async function runDoctor(
   return {
     ok,
     repoRoot,
+    probedInThisRun,
+    coverageNote,
     gitLayer: { active: gitLayerActive, hooksPath, hookFilesPresent },
     ciLayer: { active: ciLayerActive, workflows },
     probes,

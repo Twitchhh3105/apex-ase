@@ -15,6 +15,44 @@ export interface ApprovalCheckResult {
   reason: string;
 }
 
+export interface CriteriaLockApproval {
+  changeId?: string;
+  lane: 'broad' | 'critical';
+  specPath?: string;
+  coveredPaths: string[];
+  criteriaDigest: string;
+  approvedBy: string;
+  signature: string;
+  lockedAt: string;
+}
+
+function normalizeApprovalPath(p: string): string {
+  return p.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+function approvalGlobToRegex(glob: string): RegExp {
+  const escaped = glob
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*\//g, '(?:.+/)?')
+    .replace(/\*\*/g, '.*')
+    .replace(/\*/g, '[^/]*');
+  return new RegExp(`^${escaped}$`, 'i');
+}
+
+function pathMatchesApprovalPattern(targetPath: string, pattern: string): boolean {
+  const normTarget = normalizeApprovalPath(targetPath);
+  const normPattern = normalizeApprovalPath(pattern);
+  if (!normTarget || !normPattern) return false;
+  if (normTarget === normPattern) return true;
+  if (normPattern.endsWith('/') && normTarget.startsWith(normPattern)) return true;
+  return approvalGlobToRegex(normPattern).test(normTarget);
+}
+
+export function buildCriteriaLockPayload(digest: string, coveredPaths: string[] = []): string {
+  const norm = [...new Set(coveredPaths.map(normalizeApprovalPath).filter(Boolean))].sort();
+  return norm.length > 0 ? `apex:lock-criteria:${digest}:paths=${norm.join(',')}` : `apex:lock-criteria:${digest}`;
+}
+
 export function parseApprovers(raw: string): ParsedApprovers {
   const sshLines: string[] = [];
   const sshKeyBodies = new Set<string>();
@@ -326,7 +364,7 @@ export function verifyDetachedPayloadSignature(
   repoRoot: string,
   payload: string,
   signatureInput: string,
-  opts: { principal?: string; namespace?: string } = {},
+  opts: { principal?: string; namespace?: string; approversRef?: string } = {},
 ): ApprovalCheckResult {
   const sigText = resolveSignatureText(signatureInput);
   if (!sigText) {
@@ -336,11 +374,22 @@ export function verifyDetachedPayloadSignature(
     };
   }
 
-  let approversRaw = loadApproversAtRef(repoRoot, 'HEAD');
-  if (!approversRaw) {
-    const localApprovers = join(repoRoot, '.apex', 'approvers');
-    if (existsSync(localApprovers)) {
-      approversRaw = readFileSync(localApprovers, 'utf8');
+  let approversRaw: string | null = null;
+  if (opts.approversRef) {
+    approversRaw = loadApproversAtRef(repoRoot, opts.approversRef);
+    if (!approversRaw) {
+      return {
+        approved: false,
+        reason: `No .apex/approvers found at trusted ref '${opts.approversRef}'; cannot verify signature.`,
+      };
+    }
+  } else {
+    approversRaw = loadApproversAtRef(repoRoot, 'HEAD');
+    if (!approversRaw) {
+      const localApprovers = join(repoRoot, '.apex', 'approvers');
+      if (existsSync(localApprovers)) {
+        approversRaw = readFileSync(localApprovers, 'utf8');
+      }
     }
   }
   if (!approversRaw) {
@@ -404,4 +453,120 @@ export function verifyDetachedPayloadSignature(
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+export function verifyCriteriaLockApprovals(
+  repoRoot: string,
+  opts: {
+    requiredLane?: 'broad' | 'critical';
+    requiredPaths?: string[];
+    approversRef?: string;
+    lockRef?: string;
+  } = {},
+): ApprovalCheckResult {
+  let rawLock: string | null = null;
+  if (opts.lockRef) {
+    try {
+      rawLock = execFileSync('git', ['show', `${opts.lockRef}:.apex/criteria.lock`], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    } catch {
+      rawLock = null;
+    }
+  } else {
+    const lockPath = join(repoRoot, '.apex', 'criteria.lock');
+    if (existsSync(lockPath)) {
+      try {
+        rawLock = readFileSync(lockPath, 'utf8');
+      } catch {
+        rawLock = null;
+      }
+    }
+  }
+
+  if (!rawLock) {
+    return {
+      approved: false,
+      reason: 'Missing .apex/criteria.lock; signed approver entry is required.',
+    };
+  }
+
+  let parsed: { approvals?: unknown };
+  try {
+    parsed = JSON.parse(rawLock) as { approvals?: unknown };
+  } catch {
+    return {
+      approved: false,
+      reason: 'Fail-closed: .apex/criteria.lock is not valid JSON.',
+    };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.approvals) || parsed.approvals.length === 0) {
+    return {
+      approved: false,
+      reason: '.apex/criteria.lock has no signed approver entries.',
+    };
+  }
+
+  const requiredLane = opts.requiredLane ?? 'broad';
+  const requiredPaths = [...new Set((opts.requiredPaths ?? []).map(normalizeApprovalPath).filter(Boolean))];
+  const failures: string[] = [];
+
+  for (const item of parsed.approvals) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Partial<CriteriaLockApproval>;
+    if (entry.lane !== 'broad' && entry.lane !== 'critical') continue;
+    if (requiredLane === 'critical' && entry.lane !== 'critical') {
+      failures.push(`Approval by '${entry.approvedBy ?? 'unknown'}' is for lane '${entry.lane}', not 'critical'.`);
+      continue;
+    }
+    if (typeof entry.criteriaDigest !== 'string' || !/^[0-9a-f]{16,128}$/i.test(entry.criteriaDigest.trim())) {
+      failures.push('Approval entry has invalid criteriaDigest.');
+      continue;
+    }
+    if (typeof entry.signature !== 'string' || !entry.signature.trim()) {
+      failures.push('Approval entry is missing cryptographic signature.');
+      continue;
+    }
+    const coveredPaths = Array.isArray(entry.coveredPaths)
+      ? entry.coveredPaths.filter((p): p is string => typeof p === 'string').map(normalizeApprovalPath).filter(Boolean)
+      : [];
+
+    if (requiredPaths.length > 0) {
+      if (coveredPaths.length === 0) {
+        failures.push(`Approval by '${entry.approvedBy ?? 'unknown'}' declares no coveredPaths.`);
+        continue;
+      }
+      const uncovered = requiredPaths.filter(
+        (rp) => !coveredPaths.some((cp) => pathMatchesApprovalPattern(rp, cp)),
+      );
+      if (uncovered.length > 0) {
+        failures.push(
+          `Approval by '${entry.approvedBy ?? 'unknown'}' does not cover required path(s): ${uncovered.join(', ')}.`,
+        );
+        continue;
+      }
+    }
+
+    const payload = buildCriteriaLockPayload(entry.criteriaDigest.trim(), coveredPaths);
+    const sigCheck = verifyDetachedPayloadSignature(repoRoot, payload, entry.signature, {
+      principal: typeof entry.approvedBy === 'string' ? entry.approvedBy : undefined,
+      approversRef: opts.approversRef,
+    });
+    if (sigCheck.approved) {
+      return {
+        approved: true,
+        method: sigCheck.method,
+        reason: `Verified signed ${entry.lane} approval in .apex/criteria.lock by '${entry.approvedBy ?? 'approver'}'.`,
+      };
+    }
+    failures.push(sigCheck.reason);
+  }
+
+  return {
+    approved: false,
+    reason: failures[0] ?? `No valid signed ${requiredLane} approval found in .apex/criteria.lock.`,
+  };
 }
