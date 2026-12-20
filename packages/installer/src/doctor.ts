@@ -92,13 +92,19 @@ export async function runDoctor(
   const warnings: string[] = [];
   const { adapters, stacks } = await discoverPlugins(opts.kitRoot ?? repoRoot);
 
+  const isCiEnv = Boolean(process.env.CI || process.env.GITHUB_ACTIONS || process.env.GITLAB_CI);
   const hooksPath = getGitHooksPath(repoRoot);
   const hookFilesPresent =
     existsSync(join(repoRoot, '.apex', 'githooks', 'pre-commit')) &&
     existsSync(join(repoRoot, '.apex', 'githooks', 'pre-push'));
   const gitLayerActive = hooksPath === '.apex/githooks' && hookFilesPresent;
+  const gitLayerReady = isCiEnv ? hookFilesPresent : gitLayerActive;
   if (!gitLayerActive) {
-    warnings.push('Git enforcement layer is not active (core.hooksPath != .apex/githooks or hook scripts missing).');
+    if (isCiEnv && hookFilesPresent) {
+      warnings.push('core.hooksPath is unset on this ephemeral CI checkout; committed .apex/githooks scripts are present.');
+    } else {
+      warnings.push('Git enforcement layer is not active (core.hooksPath != .apex/githooks or hook scripts missing).');
+    }
   }
 
   const workflows: string[] = [];
@@ -184,7 +190,7 @@ export async function runDoctor(
         : surfaceSummary;
     const gitCell = TOOL_ONLY_RULES.has(rule)
       ? 'tool-only (see ADR)'
-      : !gitLayerActive
+      : !gitLayerReady
         ? 'missing'
         : entry?.git === 'verified'
           ? 'verified'
@@ -277,7 +283,7 @@ export async function runDoctor(
           const full = join(repoRoot, rel);
           if (!existsSync(full)) {
             skillIssues.push(`Missing locked skill file: ${rel}`);
-          } else if (sha256Hex(readFileSync(full, 'utf8')) !== info.sha256) {
+          } else if (sha256Hex(readFileSync(full, 'utf8').replace(/\r\n/g, '\n')) !== info.sha256) {
             skillIssues.push(`Hash mismatch for locked skill '${name}' at ${rel}`);
           }
         }
@@ -287,7 +293,12 @@ export async function runDoctor(
     }
   }
 
-  const ok = gitLayerActive && ciLayerActive && skillIssues.length === 0;
+  const allGitCiVerified =
+    !probedInThisRun ||
+    coverageMatrix.every((row) =>
+      TOOL_ONLY_RULES.has(row.rule) ? true : row.git === 'verified' && row.ci === 'verified',
+    );
+  const ok = gitLayerReady && ciLayerActive && skillIssues.length === 0 && allGitCiVerified;
   return {
     ok,
     repoRoot,

@@ -448,7 +448,7 @@ export async function installApex(options: InstallOptions): Promise<InstallResul
     if (chosenHarnessIds.includes('claude-code')) paths.push(`.claude/skills/${skill.name}/SKILL.md`);
     if (chosenHarnessIds.includes('antigravity')) paths.push(`.agents/skills/${skill.name}/SKILL.md`);
     skillsLockObj.skills[skill.name] = {
-      sha256: sha256Hex(skill.content),
+      sha256: sha256Hex(skill.content.replace(/\r\n/g, '\n')),
       source: 'apex-ase-builtin',
       paths,
     };

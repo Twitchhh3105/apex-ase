@@ -420,4 +420,52 @@ describe('trust-source adversarial regressions (forged-lane-claim, forged-state,
     });
     expect(syncCheck.status).toBe(0);
   });
+
+  it('handles ephemeral CI checkouts in doctor and parses .agents/hooks.json in coverage-probe', async () => {
+    const repo = initDemoRepo('apex-ci-agy-probe-');
+    await installApex({
+      repoRoot: repo,
+      profile: 'minimal',
+      harnesses: ['antigravity'],
+      kitRoot,
+      yes: true,
+      runProbe: false,
+    });
+
+    // Simulate a fresh CI checkout where core.hooksPath is unset in .git/config
+    try {
+      git(repo, ['config', '--unset', 'core.hooksPath']);
+    } catch {
+      // already unset
+    }
+
+    const prevCi = process.env.CI;
+    const prevGh = process.env.GITHUB_ACTIONS;
+    try {
+      delete process.env.CI;
+      delete process.env.GITHUB_ACTIONS;
+      const localDoc = await runDoctor(repo, { probe: true, kitRoot });
+      expect(localDoc.ok).toBe(false);
+      expect(localDoc.coverageMatrix.find((r) => r.rule === 'block-destructive')?.git).toBe('missing');
+
+      process.env.CI = 'true';
+      const ciDoc = await runDoctor(repo, { probe: true, kitRoot });
+      expect(ciDoc.ok).toBe(true);
+      expect(ciDoc.coverageMatrix.find((r) => r.rule === 'block-destructive')?.git).toBe('verified');
+      expect(ciDoc.coverageMatrix.find((r) => r.rule === 'block-destructive')?.ci).toBe('verified');
+    } finally {
+      if (prevCi === undefined) delete process.env.CI;
+      else process.env.CI = prevCi;
+      if (prevGh === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = prevGh;
+    }
+
+    const agyCov = await runCoverageVerification(repo, kitRoot);
+    expect(agyCov.hookSource).toBe('.agents/hooks.json');
+    expect(agyCov.rules.length).toBe(9);
+    for (const r of agyCov.rules) {
+      expect(r.tool, `antigravity tool probe failed for ${r.rule}: ${r.evidence.tool}`).toBe('verified');
+      expect(r.evidence.tool).toContain('via=.agents/hooks.json');
+    }
+  });
 });

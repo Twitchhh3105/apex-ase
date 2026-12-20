@@ -126,13 +126,25 @@ function readInstalledHookCommands(repoRoot: string): InstalledHookCommands | nu
   if (existsSync(agyHooksPath)) {
     try {
       const raw = JSON.parse(readFileSync(agyHooksPath, 'utf8')) as {
+        'apex-guard'?: {
+          PreToolUse?: Array<{ command?: string; hooks?: Array<{ command?: string }> }>;
+          Stop?: Array<{ command?: string; hooks?: Array<{ command?: string }> }>;
+        };
         hooks?: {
-          PreToolUse?: Array<{ command?: string }>;
-          Stop?: Array<{ command?: string }>;
+          PreToolUse?: Array<{ command?: string; hooks?: Array<{ command?: string }> }>;
+          Stop?: Array<{ command?: string; hooks?: Array<{ command?: string }> }>;
         };
       };
-      const preToolCmd = raw.hooks?.PreToolUse?.[0]?.command;
-      const stopCmd = raw.hooks?.Stop?.[0]?.command ?? preToolCmd;
+      const section = raw['apex-guard'] ?? raw.hooks;
+      const extractCmd = (entries?: Array<{ command?: string; hooks?: Array<{ command?: string }> }>): string | undefined => {
+        const first = entries?.[0];
+        if (!first) return undefined;
+        return first.command ?? first.hooks?.[0]?.command;
+      };
+      const normalizeAgyCmd = (cmd?: string): string | undefined =>
+        cmd ? cmd.replace(/(^|\s)\.\.\/\.apex\//g, '$1.apex/') : undefined;
+      const preToolCmd = normalizeAgyCmd(extractCmd(section?.PreToolUse));
+      const stopCmd = normalizeAgyCmd(extractCmd(section?.Stop)) ?? preToolCmd;
       if (preToolCmd && stopCmd) {
         return {
           source: '.agents/hooks.json',
